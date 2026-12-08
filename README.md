@@ -1,0 +1,26 @@
+# pyrdf
+
+A standalone lazy columnar `RDataFrame` over NumPy arrays, pandas DataFrames, batch iterators,
+and [pyrntuple](https://github.com/rob-c/pyrntuple) RNTuples — evaluating booked actions in a
+single pass and exporting to NumPy, pandas, or PyTorch.
+
+## Install
+
+```bash
+pip install git+https://github.com/rob-c/pyrdf@v1.0.0
+```
+
+## Example
+
+```python
+import numpy as np
+from pyrdf import RDataFrame
+
+df = RDataFrame.from_numpy({"x": np.linspace(0.0, 10.0, 100)})
+mean = df.Filter(lambda b: b["x"] > 5.0).Mean("x")
+print(mean.GetValue())
+```
+
+## Licence
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
