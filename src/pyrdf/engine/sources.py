@@ -25,6 +25,8 @@ from .hooks import open_root
 from .hooks import tree_names_cls as _tree_names_cls
 from .values import Objects, objects_column
 
+Chain: Any = _hooks._CHAIN_CLS
+
 __all__ = [
     "Source", "Table", "Empty", "Joined", "SampleInfo", "open_named", "holds_ntuple", "wrap",
 ]  # fmt: skip
@@ -431,7 +433,7 @@ def open_named(name: str, files: Any) -> Source:
 
 
 def _tree_source(name: str, targets: list[str], first: Any) -> Table:
-    chain = (_hooks.chain_types()[0])(name, targets)
+    chain = Chain(name, targets)
     # Preserve the original target and ownership so closing and worker reopening agree.
     chain._links[0].file = first
     return Table(chain, owned=True)

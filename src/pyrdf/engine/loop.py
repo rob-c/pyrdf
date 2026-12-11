@@ -550,8 +550,10 @@ def _serial(plan: Plan, tasks: list[tuple[int, int, int]], accs: list[Any]) -> I
 _INSTALLED: list[Any] = []
 
 
-def install(payload: bytes, slots: Any) -> None:
-    """Start a worker: unpack the plan it runs, and take a slot number of its own."""
+def install(payload: bytes, slots: Any, bootstrap: str | None = None) -> None:
+    """Start a worker: bootstrap host hooks, unpack the plan, and take a slot number."""
+    if bootstrap:
+        importlib.import_module(bootstrap)
     _INSTALLED[:] = [pickle.loads(payload), slots.get()]
 
 
@@ -615,7 +617,10 @@ def _parallel(plan: Plan, tasks: list[tuple[int, int, int]]) -> Iterator[Any]:
     # pytest-xdist does - would otherwise leave us holding the old one's.
     pools = importlib.import_module("concurrent.futures.process").ProcessPoolExecutor
     with pools(
-        plan.workers, mp_context=context, initializer=install, initargs=(payload, slots)
+        plan.workers,
+        mp_context=context,
+        initializer=install,
+        initargs=(payload, slots, _hooks.worker_bootstrap()),
     ) as pool:
         yield from pool.map(work, tasks)
 

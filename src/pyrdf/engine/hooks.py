@@ -88,6 +88,7 @@ _EXPAND_CHAIN: Any = None
 _TREE_NAMES_CLS: Any = None
 _REMOTE_PATTERN: Any = None
 _REMOTE_FETCH: Any = None
+_WORKER_BOOTSTRAP: str | None = None
 
 
 def use_error_types(
@@ -208,6 +209,9 @@ def use_io_hooks(
         _TTREE_CLS = ttree_cls
     if chain_cls is not None:
         _CHAIN_CLS = chain_cls
+        src_mod = sys.modules.get("pyrdf.engine.sources")
+        if src_mod is not None:
+            src_mod.Chain = chain_cls
     if root_file_cls is not None:
         _ROOT_FILE_CLS = root_file_cls
     if expand_chain is not None:
@@ -281,3 +285,13 @@ def remote_pattern() -> Any:
 
 def remote_fetch(*args: Any, **kwargs: Any) -> Any:
     return _need_io("remote.fetch", _REMOTE_FETCH)(*args, **kwargs)
+
+
+def use_worker_bootstrap(module_name: str | None) -> None:
+    """Register a host module imported in spawned worker processes before unpickling plans."""
+    global _WORKER_BOOTSTRAP
+    _WORKER_BOOTSTRAP = module_name
+
+
+def worker_bootstrap() -> str | None:
+    return _WORKER_BOOTSTRAP
