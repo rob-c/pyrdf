@@ -13,8 +13,8 @@ from typing import Any
 
 import numpy as np
 import pandas
-import pyrntuple as pyntuple
 import pytest
+from pyrootfile import rntuple as pyntuple
 
 import pyrdf
 from pyrdf import RDataFrame

@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
-from pyrntuple.convert import convert
+from pyrootfile.rntuple.convert import convert
 
 __all__ = ["Histogram", "Take", "to_pandas", "to_torch"]
 
