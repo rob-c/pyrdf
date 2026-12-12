@@ -7,9 +7,12 @@ import sys
 
 import numpy as np
 import pytest
+from pyrootfile.jagged import Jagged
 
 from pyrdf import engine
 from pyrdf.engine import RDataFrame
+from pyrdf.engine.graph import ByEntry
+from pyrdf.engine.loop import column_of
 
 
 def test_standalone_engine_filter_define_histo_report_asnumpy(monkeypatch) -> None:
@@ -59,3 +62,79 @@ def test_implicit_multithreading_cuts_the_loop_but_starts_no_process(monkeypatch
         assert RDataFrame(1000, step=10).Define("x", "rdfentry_").Sum("x").GetValue() == 499500
     finally:
         engine.DisableImplicitMT()
+
+
+class _Sequence:
+    """A generator whose every draw is one more than the last."""
+
+    def __init__(self) -> None:
+        self.drawn = 0
+
+    def next(self) -> int:
+        self.drawn += 1
+        return self.drawn
+
+
+def _by_entry(function):
+    """``function`` of one entry's values, as a frame is given one: for whole batches."""
+
+    def rows(column):
+        return [np.asarray(row) for row in column] if isinstance(column, Jagged) else list(column)
+
+    def batch(*columns):
+        return np.asarray([function(*values) for values in zip(*map(rows, columns), strict=True)])
+
+    batch._rdf_by_entry = ByEntry(function, rows, column_of_any)
+    return batch
+
+
+def column_of_any(answers):
+    return column_of(answers, len(answers))
+
+
+@pytest.mark.parametrize("step", [2, 100])
+def test_callables_that_share_a_generator_are_called_in_turn_for_each_entry(step) -> None:
+    """Those that read columns too, one another's or the batch's, as ROOT calls them."""
+    draws = _Sequence()
+    df = (
+        RDataFrame(3, step=step)
+        .Define("twice", "rdfentry_ * 2")
+        .Define("n", lambda: draws.next())
+        .Define("square", "n * n")  # made by the batch, which the next has no need of
+        .Define("m", _by_entry(lambda n, two: 100 * n + 10 * draws.next() + two), ["n", "twice"])
+        .Define("run", _by_entry(lambda m: np.full(2, draws.next())), ["m"])
+        .Define("last", _by_entry(lambda run: int(run.sum())), ["run"])
+    )
+    found = df.AsNumpy(["n", "m", "last", "square"])
+    assert found["n"].tolist() == [1, 4, 7]
+    assert found["m"].tolist() == [120, 452, 784]
+    assert found["last"].tolist() == [6, 12, 18]
+    assert found["square"].tolist() == [1, 16, 49]
+
+
+def test_a_callable_that_reads_what_a_batch_made_of_its_neighbours_waits_for_it() -> None:
+    draws = _Sequence()
+    df = (
+        RDataFrame(3)
+        .Define("n", lambda: draws.next())
+        .Define("square", "n * n")
+        .Define("m", _by_entry(lambda square: square + draws.next()), ["square"])
+    )
+    assert df.AsNumpy(["n", "m"])["m"].tolist() == [1 + 4, 4 + 5, 9 + 6]
+
+
+def test_a_callable_below_a_filter_is_not_called_for_what_the_filter_stops() -> None:
+    draws = _Sequence()
+    df = RDataFrame(4).Define("n", lambda: draws.next()).Filter("n % 2 == 0")
+    df = df.Define("m", _by_entry(lambda n: 10 * n + draws.next()), ["n"])
+    assert df.AsNumpy(["m"])["m"].tolist() == [25, 46]
+
+
+def test_a_callable_called_an_entry_at_a_time_gives_one_answer_for_each() -> None:
+    def short(values):
+        return values
+
+    short._rdf_by_entry = ByEntry(lambda v: v, list, lambda answers: np.asarray(answers[:1]))
+    df = RDataFrame(3).Define("n", short, ["rdfentry_"])
+    with pytest.raises(ValueError, match="the callable defining 'n' is given a batch of 3"):
+        df.Sum("n").GetValue()

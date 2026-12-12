@@ -324,49 +324,66 @@ class Batch:
         if isinstance(definition.compute, Expression):
             value = definition.compute.evaluate(self._scope(definition.inputs, home))
             return to_column(value, count)
-        if definition.nullary:
+        if definition.group:
             return self._each_entry(definition, home, count)
         columns = [self.column(each, home) for each in definition.inputs.values()]
         name = f"the callable defining {definition.name!r}"
         return _checked(name, definition.compute(*columns), count)
 
     def _each_entry(self, definition: Defined, home: Selector, count: int) -> Any:
-        """A callable of no columns, called once an entry as ROOT calls it - and the others
-        defined with it at this node each in turn for every entry, since what one of them
-        changes the next may read. Only definitions requested by the booked results run;
-        each is kept for when it is asked for."""
+        """A callable called once an entry as ROOT calls it - and the others defined with it
+        at this node each in turn for every entry, since what one of them changes the next
+        may read, and what one draws from a generator the next does not. Only definitions
+        requested by the booked results run; each is kept for when it is asked for."""
         waiting = [d for d in definition.group if (id(d), id(home)) not in self._values
-                   and (self.required is None or id(d) in self.required)]
-        made = _called_in_turn(waiting, count)
-        for d in waiting:
-            self._values[(id(d), id(home))] = column_of(made[id(d)], count)
+                   and (d is definition or self.required is None or id(d) in self.required)]
+        for d, column in zip(waiting, self._called_in_turn(waiting, home, count), strict=True):
+            self._values[(id(d), id(home))] = column
         return self._values[(id(definition), id(home))]
 
+    def _called_in_turn(self, waiting: list[Defined], home: Selector, count: int) -> list[Any]:
+        """Each callable's column for ``count`` entries, the callables called in turn each entry:
+        with what those before it answered, and the rows of the columns made already."""
+        batched = _batched_calls(waiting, count)
+        if batched is not None:
+            return [column_of(values, count) for values in batched]
+        made: dict[int, list[Any]] = {id(d): [] for d in waiting}
+        calls = []
+        for d in waiting:
+            given = [made[id(each)] if id(each) in made else _rows(d, self.column(each, home))
+                     for each in d.inputs.values()]
+            calls.append((_one_entry(d), given, made[id(d)]))
+        for at in range(count):
+            for call, given, answers in calls:
+                answers.append(call(*(rows[at] for rows in given)))
+        return [_answered(d, made[id(d)], count) for d in waiting]
 
-def _called_in_turn(waiting: list[Defined], count: int) -> dict[int, Any]:
-    """Each callable's answers for ``count`` entries, the callables called in turn each entry."""
-    calls = [(id(d), cast("Callable[[], Any]", d.compute)) for d in waiting]
-    batched = _batched_calls(calls, count)
-    if batched is not None:
-        return batched
-    made: dict[int, list[Any]] = {key: [] for key, _ in calls}
-    for _ in range(count):
-        for key, call in calls:
-            made[key].append(call())
-    return made
+
+def _one_entry(definition: Defined) -> Callable[..., Any]:
+    """The function of one entry's values a callable of a group is."""
+    by_entry = definition.by_entry
+    return cast("Callable[..., Any]", definition.compute) if by_entry is None else by_entry.call
 
 
-def _batched_calls(
-    calls: list[tuple[int, Callable[[], Any]]], count: int
-) -> dict[int, Any] | None:
+def _rows(definition: Defined, column: Any) -> list[Any]:
+    """A column's values as the callable that reads them takes them, one an entry."""
+    assert definition.by_entry is not None  # a callable of no columns reads none
+    return definition.by_entry.rows(column)
+
+
+def _answered(definition: Defined, answers: list[Any], count: int) -> Any:
+    """A callable's answers as the column they make."""
+    by_entry = definition.by_entry
+    if by_entry is None:
+        return column_of(answers, count)
+    return _checked(f"the callable defining {definition.name!r}", by_entry.column(answers), count)
+
+
+def _batched_calls(waiting: list[Defined], count: int) -> list[Any] | None:
     """A compatible group can draw a batch without changing its per-entry call order."""
-    batcher = getattr(calls[0][1], "_rdf_draw_group", None) if calls else None
-    if batcher is None:
-        return None
-    values = batcher([call for _, call in calls], count)
-    if values is None:
-        return None
-    return {key: value for (key, _), value in zip(calls, values, strict=True)}
+    calls = [d.compute for d in waiting]
+    batcher = getattr(calls[0], "_rdf_draw_group", None) if calls else None
+    return None if batcher is None else batcher(calls, count)
 
 
 class Plan:

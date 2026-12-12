@@ -21,7 +21,7 @@ known to follow its variations (see :mod:`.variations`).
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 from .expression import Expression
 
@@ -92,6 +92,18 @@ class SlotColumn(Definition):
     __slots__ = ()
 
 
+class ByEntry(NamedTuple):
+    """How a callable given whole batches is called for one entry at a time.
+
+    Such a callable has one as its ``_rdf_by_entry``: ``call`` takes an entry's values,
+    ``rows`` makes a column the list of them, and ``column`` makes a column of the answers.
+    """
+
+    call: Callable[..., Any]
+    rows: Callable[[Any], list[Any]]
+    column: Callable[[list[Any]], Any]
+
+
 class Defined(Definition):
     """A column made from others, at the node it was defined at.
 
@@ -113,21 +125,37 @@ class Defined(Definition):
         self.compute = compute
         self.inputs = inputs
         self.selector = selector
-        #: The callables of no columns defined one after another at this node, this one
-        #: among them: ROOT calls each once an entry, in their order, and so does the loop.
-        self.group: list[Defined] = [self] if self.nullary else []
+        #: The callables called once an entry that were defined at this node, this one among
+        #: them: ROOT calls each for an entry before any for the next, in their order, and so
+        #: does the loop.
+        self.group: list[Defined] = [self] if self.nullary or self.by_entry else []
 
     @property
     def nullary(self) -> bool:
         """Whether this is a callable of no columns: one whose values come from what it holds."""
         return not isinstance(self.compute, Expression) and not self.inputs
 
-    def joins(self, previous: Definition | None) -> None:
-        """Take the place after ``previous`` among the callables of no columns at this node."""
-        same = isinstance(previous, Defined) and previous.selector is self.selector
-        if same and previous.nullary:  # type: ignore[union-attr]
-            self.group = previous.group  # type: ignore[union-attr]
+    @property
+    def by_entry(self) -> ByEntry | None:
+        """How the callable is called for one entry, if it says that it can be."""
+        return getattr(self.compute, "_rdf_by_entry", None)
+
+    def joins(self, previous: Definition | None) -> bool:
+        """Take the place after ``previous`` among the callables called in turn at this node.
+
+        One that reads a column made from theirs by the batch has to wait for the whole of
+        it, and stays apart.
+        """
+        if not self.group or not isinstance(previous, Defined) or not previous.group:
+            return False
+        if previous.selector is not self.selector:
+            return False
+        members = {id(each) for each in previous.group}
+        outside = [each for each in self.inputs.values() if id(each) not in members]
+        if not _made_from(outside, members):
+            self.group = previous.group
             self.group.append(self)
+        return True
 
     @property
     def origin(self) -> str:
@@ -189,6 +217,17 @@ def read_by(definition: Definition) -> Sequence[Definition]:
     if isinstance(definition, Varied):
         return [definition.nominal]
     return []
+
+
+def _made_from(definitions: Sequence[Definition], members: set[int]) -> bool:
+    """Whether any of the definitions is, or is made from, one of ``members``."""
+    pending = list(definitions)
+    while pending:
+        definition = pending.pop()
+        if id(definition) in members:
+            return True
+        pending.extend(read_by(definition))
+    return False
 
 
 class Selector:
