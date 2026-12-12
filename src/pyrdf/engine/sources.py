@@ -108,8 +108,16 @@ class SampleInfo:
     entry_range = EntryRange
 
 
+#: What ROOT calls the data source a frame reads trees through.
+TREES = "TTreeDS"
+
+
 class Source:
     """What an event loop reads from."""
+
+    #: What ROOT calls the data source it reads this through: in a drawing of the graph, and
+    #: for anything but trees in ``Describe``'s first line.
+    data_source = TREES
 
     #: Whether closing the frame closes this: true for files the frame opened.
     owned = False
@@ -186,16 +194,17 @@ class Source:
 
     def root_description(self) -> str:
         """``Describe``'s first line, ROOT's ``GetDataSourceDescription``."""
-        return f"Dataframe from {self.describe()}"
+        if self.data_source == TREES:
+            return f"Dataframe from {self.describe()}"
+        return f"Dataframe from datasource {self.data_source}"
 
     def close(self) -> None:
         """Close what this opened; asked only of a source that is :attr:`owned`."""
         raise NotImplementedError
 
 
-#: ``Describe``'s first line of RNTuples, in one file or several: ROOT reads them through a
-#: data source, and names that and not the data.
-NTUPLES = "Dataframe from datasource RNTupleDS"
+#: What ROOT reads RNTuples through, in one file or several.
+NTUPLES = "RNTupleDS"
 
 
 def _tree_file(tree: Any) -> str:
@@ -210,6 +219,8 @@ class Table(Source):
         self.owned = owned
         #: The file this opened to find the table in, closed with it.
         self.file = file
+        if isinstance(table, RNTuple):
+            self.data_source = NTUPLES
         #: Each column that is a collection of objects, and how ROOT's layer reads it.
         self._objects: dict[str, Any] = {}
 
@@ -273,8 +284,8 @@ class Table(Source):
         """``Dataframe from TChain Events in file f.root`` - or ``in files``, each on a line
         of its own - as ROOT says it of a tree, which a frame of a name and files reads as
         a ``TChain``."""
-        if isinstance(self.table, RNTuple):
-            return NTUPLES
+        if self.data_source != TREES:
+            return super().root_description()
         chain = isinstance(self.table, _hooks.chain_types())
         files = list(self.table.files) if chain else [self._file()]
         where = f" in file {files[0]}" if len(files) == 1 else " in files\n" + "\n".join(
@@ -338,6 +349,7 @@ class Joined(Source):
     """RNTuples of one name in several files, read end to end as a chain reads trees."""
 
     owned = True
+    data_source = NTUPLES
 
     def __init__(self, name: str, targets: Sequence[str]) -> None:
         self.name = name
@@ -388,9 +400,6 @@ class Joined(Source):
 
     def describe(self) -> str:
         return f"RNTuple {self.name!r} of " + ", ".join(self.targets)
-
-    def root_description(self) -> str:
-        return NTUPLES
 
     def close(self) -> None:
         for part in self._parts:

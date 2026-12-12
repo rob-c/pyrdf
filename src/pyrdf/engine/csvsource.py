@@ -224,6 +224,7 @@ def from_csv(name: str, options: CsvOptions) -> Columns:
     empty: list[str] = []
     columns = {n: _converted([row[i] for row in records], letters[n], n, empty)
                for i, n in enumerate(names)}  # fmt: skip
-    source = Columns(columns, {n: TYPES[letters[n]] for n in names}, "CSV data source")
+    types = {n: TYPES[letters[n]] for n in names}
+    source = Columns(columns, types, "CSV data source", "RCsv")
     source.warning = _warning(empty, letters)
     return source

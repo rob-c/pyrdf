@@ -120,6 +120,16 @@ def GetThreadPoolSize() -> int:
     return _IMPLICIT[0]
 
 
+#: The columns a frame has defined, in the order it defined them: each name and how it is made.
+Defines = tuple[tuple[str, Definition], ...]
+
+
+#: The actions ROOT never writes code for, whatever their booking says of types.
+TYPED = frozenset(
+    {"Count", "Report", "Take", "AsNumpy", "Reduce", "Aggregate", "Foreach", "Fill", "Book"}
+)
+
+
 class Result:
     """``RResultPtr``: a result booked on a frame, computed the first time it is asked for.
 
@@ -133,7 +143,10 @@ class Result:
     booked, and that one loop computes every result booked so far.
     """
 
-    __slots__ = ("_graph", "_action", "_value", "_ready", "_error", "_partial")
+    __slots__ = (
+        "__weakref__", "_graph", "_action", "_value", "_ready", "_error", "_partial", "_defined",
+        "typed",
+    )  # fmt: skip
 
     def __init__(self, graph: _Graph, action: actions.Action) -> None:
         self._graph = graph
@@ -145,6 +158,12 @@ class Result:
         #: What a distributed task's loop left of this: its partial, not yet finished (see
         #: :mod:`.distributed`).
         self._partial: Any = None
+        #: The columns defined by the frame it was booked on, for a drawing of the graph; of a
+        #: varied result, which no frame booked, ``None``.
+        self._defined: Defines | None = None
+        #: Whether the booking said the types it works on, so that ROOT has no code to write
+        #: for it when the loop starts - and puts it before those it has.
+        self.typed = action.kind in TYPED
 
     def __repr__(self) -> str:
         if not self._ready:
@@ -234,6 +253,17 @@ class _Graph:
         #: frame or a result still has it: ROOT runs each one's function whenever a loop
         #: gets to a file, whether a result of that loop reads the column or not.
         self.per_sample: list[weakref.ref[PerSample]] = []
+        #: Whether the frame everything here is made from is one a program made of some data,
+        #: which is drawn with all that was made from it, and not a snapshot's or a cache's.
+        self.whole = True
+        #: The snapshot that wrote the data, which is had for as long as a frame over it is.
+        self.written: Result | None = None
+        #: Every filter and range some frame or result still has, in the order they were made,
+        #: with the columns defined above it; and every result still had, in the order booked.
+        self.nodes: weakref.WeakKeyDictionary[Selector, Defines] = weakref.WeakKeyDictionary()
+        self.booked: list[weakref.ref[Result]] = []
+        #: The ones of them ROOT has written the code of, in the order it has them in then.
+        self.settled: list[weakref.ref[Result]] = []
 
     def sampled(self) -> list[PerSample]:
         """The ``DefinePerSample`` columns still had by something."""
@@ -256,7 +286,18 @@ class _Graph:
     def book(self, action: actions.Action) -> Result:
         result = Result(self, action)
         self.pending.append(result)
+        self.booked.append(weakref.ref(result))
         return result
+
+    def settle(self) -> list[Result]:
+        """Every result still had, in ROOT's order: at each loop, and each drawing of the graph,
+        those booked since the last go after the rest, the ones that said their types first."""
+        fresh = [made for made in (each() for each in self.booked) if made is not None]
+        fresh.sort(key=lambda result: not result.typed)
+        before = [made for made in (each() for each in self.settled) if made is not None]
+        self.booked = []
+        self.settled = [weakref.ref(result) for result in (*before, *fresh)]
+        return [*before, *fresh]
 
     def run(self) -> None:
         """One event loop: every result booked since the last."""
@@ -267,6 +308,7 @@ def _run_together(graphs: Sequence[_Graph]) -> None:
     """One loop over the data several graphs share, filling what each has booked."""
     pending = [result for graph in graphs for result in graph.pending]
     for graph in graphs:
+        graph.settle()
         graph.pending = []
     values = _computed(graphs, pending)
     for graph in graphs:
@@ -814,6 +856,7 @@ class RDataFrame:
             name, columns = columns, None
         compute, inputs = self._compute(condition, columns, "Filter")
         node = Filter(self._node, compute, inputs, name)
+        self._graph.nodes[node] = self._defines()
         if name:
             self._graph.filters.append(node)
         return self._derived(node=node)
@@ -831,7 +874,9 @@ class RDataFrame:
                 f"Range({begin}, {end}, {stride}) is not a span: begin and end are counts from "
                 f"zero, end after begin, and the stride at least one"
             )
-        return self._derived(node=Range(self._node, begin, end or None, stride))
+        node = Range(self._node, begin, end or None, stride)
+        self._graph.nodes[node] = self._defines()
+        return self._derived(node=node)
 
     def DefaultValueFor(self, column: str, value: Any) -> RDataFrame:
         """The data's ``column``, and ``value`` in each entry that has none of it - a file whose
@@ -918,7 +963,14 @@ class RDataFrame:
 
     def _book(self, action: actions.Action) -> Result:
         action.kept = [made for made in self._columns.values() if isinstance(made, PerSample)]
-        return self._graph.book(action)
+        result = self._graph.book(action)
+        result._defined = self._defines()
+        return result
+
+    def _defines(self) -> Defines:
+        """The columns defined so far and how each is made, an alias being none of them."""
+        made = ((name, plain(self._columns[name])) for name in self._defined)
+        return tuple((name, definition) for name, definition in made if definition.name == name)
 
     def _single(self, column: str | None, what: str) -> list[Definition]:
         if column is None or column == "":
@@ -1138,7 +1190,9 @@ class RDataFrame:
         names = self._names(columns, exclude, "Cache")
         found = self.AsNumpy(names).GetValue()
         types = {name: self.GetColumnType(name) for name in names}
-        return RDataFrame(Columns(found, types, "a cache of columns in memory"))
+        made = RDataFrame(Columns(found, types, "a cache of columns in memory", "LazyDS"))
+        made._graph.whole = False
+        return made
 
     def _library(self, library: str, columns: Any) -> Any:
         return convert(self.AsNumpy(columns).GetValue(), library)
@@ -1370,6 +1424,7 @@ class _Reopened:
                 workers=self._graph.workers,
                 step=self._graph.step,
             )
+            self._frame._graph.whole, self._frame._graph.written = False, self._written
         return self._frame
 
     @property

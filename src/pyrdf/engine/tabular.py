@@ -30,10 +30,17 @@ class Columns(Source):
     #: What ROOT warns of about the data as it reads it, when anything.
     warning: str | None = None
 
-    def __init__(self, columns: dict[str, Any], types: dict[str, str], label: str) -> None:
+    def __init__(
+        self,
+        columns: dict[str, Any],
+        types: dict[str, str],
+        label: str,
+        data_source: str | None = None,
+    ) -> None:
         self.columns = {name: np.asarray(values) for name, values in columns.items()}
         self.types = dict(types)
         self.label = label
+        self.data_source = data_source or label
         self.entries = len(next(iter(self.columns.values()))) if self.columns else 0
 
     def __len__(self) -> int:

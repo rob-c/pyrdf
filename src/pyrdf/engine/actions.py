@@ -562,6 +562,16 @@ class AutoHisto(Action):
         #: The name, title and bins of the model of no range given, if one was.
         self.booked = booked
 
+    def named(self) -> tuple[str, str, int]:
+        """The histogram's name, title and bins: the model's, or the column's and the weight's."""
+        if self.booked is not None:
+            return self.booked
+        column = self.inputs[0].name
+        if not self.weighted:
+            return column, column, AUTO_BINS
+        weight = self.inputs[1].name
+        return f"{column}_weighted_{weight}", f"{column}, weights: {weight}", AUTO_BINS
+
     def partial(self, batch: Batch) -> Any:
         return [_aligned(self, batch)]
 
@@ -574,10 +584,7 @@ class AutoHisto(Action):
         head = values[:BUFFER_SIZE]
         finite = head[np.isfinite(head)]
         low, high = (float(finite.min()), float(finite.max())) if len(finite) else (0.0, 0.0)
-        name = self.inputs[0].name
-        title, bins = name, AUTO_BINS
-        if self.booked is not None:
-            name, title, bins = self.booked
+        name, title, bins = self.named()
         limits = find_good_limits(bins, low, high)
         low, high = _extended(limits.low, limits.high, values[BUFFER_SIZE:])
         made = Histogram.book(name, (limits.nbins, low, high), title=title)
@@ -585,7 +592,7 @@ class AutoHisto(Action):
             made.fill(values, weight=weights)
             return made
         core = made._core
-        core["fXaxis"]["TNamed"]["fTitle"] = name
+        core["fXaxis"]["TNamed"]["fTitle"] = self.inputs[0].name
         weight = f" * {self.inputs[1].name}" if self.weighted else ""
         core["fYaxis"]["TNamed"]["fTitle"] = f"count{weight}"
         made.fill(values, weight=weights)

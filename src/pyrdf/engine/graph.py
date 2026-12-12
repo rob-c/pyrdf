@@ -194,7 +194,8 @@ def read_by(definition: Definition) -> Sequence[Definition]:
 class Selector:
     """A node that decides which entries go on to the nodes below it."""
 
-    __slots__ = ("parent",)
+    #: Weakly referred to by the graph, which lists the nodes some frame still has.
+    __slots__ = ("__weakref__", "parent")
 
     def __init__(self, parent: Selector | None) -> None:
         self.parent = parent
