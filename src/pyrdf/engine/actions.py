@@ -226,20 +226,36 @@ def _sample_callback(helper: Any) -> Any:
     return asked() if asked is not None else None
 
 
-def _exact_sum(data: Array) -> int | float:
-    """A batch's sum: exactly, of integers; in ``double``, of anything else."""
+def _exact_sum(data: Array) -> list[int] | list[float]:
+    """A batch's sum: exactly, of integers; in ``double`` of anything else, with what rounding
+    it left out beside it.
+
+    ROOT adds with Kahan's compensation, which carries that remainder from one entry to the
+    next. Here each running total is compared with the one before - Knuth's two-sum, over
+    the whole batch at once - and the remainders come out added up, so that a small number
+    next to a large one is still there when the batches are put together.
+    """
     if data.dtype.kind in "biu":
         kind = np.uint64 if data.dtype.kind == "u" else np.int64
-        return int(np.sum(data, dtype=kind))
-    return float(np.sum(data, dtype=np.float64))
+        return [int(np.sum(data, dtype=kind))]
+    values = np.ravel(data).astype(np.float64)
+    with np.errstate(invalid="ignore", over="ignore"):
+        totals = np.cumsum(values)
+        if not len(totals) or not np.isfinite(totals[-1]):
+            return [float(np.sum(values))]
+        before = np.concatenate(([0.0], totals[:-1]))
+        added = totals - before
+        left = (before - (totals - added)) + (values - added)
+        return [float(totals[-1]), float(np.sum(left))]
 
 
 class Sum(Action):
     """``Sum``: every value - every element, of a collection - added up.
 
     Integers are added exactly, and anything else in ``double``: each
-    batch's sum, then the batches' sums added with :func:`math.fsum`, so the
-    total does not depend on how the entries were cut into batches.
+    batch's sum and what rounding left out of it, then those of all the
+    batches added with :func:`math.fsum`, so the total does not depend on
+    how the entries were cut into batches.
     """
 
     kind = "Sum"
@@ -251,7 +267,7 @@ class Sum(Action):
 
     def partial(self, batch: Batch) -> Any:
         (values,) = self.columns(batch)
-        return [_exact_sum(elements(self.inputs[0].name, values, self.kind))]
+        return _exact_sum(elements(self.inputs[0].name, values, self.kind))
 
     def add(self, acc: Any, part: Any) -> Any:
         return acc + part
