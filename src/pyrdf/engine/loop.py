@@ -390,8 +390,8 @@ class Plan:
         self.filters = list(filters)
         self.step = step
         self.workers = workers
-        #: Whether the workers are ``EnableImplicitMT``'s: the loop runs here, not in other
-        #: processes, when what it would send them cannot be sent.
+        #: Whether the workers are ``EnableImplicitMT``'s: the loop then runs here, cut into
+        #: the tasks ROOT's threads would take, and never in other processes.
         self.implicit = False
         self.required = _required(self.actions, self.leaves())
 
@@ -579,19 +579,6 @@ def _refuse_ordered(plan: Plan) -> None:
             )
 
 
-def _sendable(plan: Plan) -> bool:
-    """Can the work go to other processes? Always try, when this frame asked for workers;
-    when only ``EnableImplicitMT`` did - ROOT's threads share a macro's functions, which a
-    process cannot be sent - only if it pickles, else the loop runs here."""
-    if not plan.implicit:
-        return True
-    try:
-        pickle.dumps(plan)
-    except Exception:
-        return False
-    return True
-
-
 def _payload(plan: Plan) -> bytes:
     try:
         return pickle.dumps(plan)
@@ -662,7 +649,9 @@ def accumulate(plan: Plan) -> tuple[list[Any], dict[int, tuple[int, int]]]:
 def _fold(plan: Plan, accs: list[Any], totals: list[list[int]]) -> None:
     """Every task's partials, added up in task order into ``accs``, in place."""
     tasks = plan.tasks()
-    parallel = plan.workers > 1 and plan.several() and _sendable(plan)
+    # Implicit multithreading asks for threads, not processes: a process started beside a
+    # script runs that script again to find its functions, and the script asked for neither.
+    parallel = plan.workers > 1 and not plan.implicit and plan.several()
     for parts, counts in _parallel(plan, tasks) if parallel else _serial(plan, tasks, accs):
         for at, (action, part) in enumerate(zip(plan.actions, parts, strict=False)):
             accs[at] = action.merge(accs[at], part)
