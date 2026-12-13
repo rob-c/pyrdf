@@ -262,6 +262,7 @@ def _triggered(graph: Any) -> None:
     pending, graph.pending = graph.pending, []
     plan = Plan(graph.source, [result._action for result in pending], graph.counted(),
                 graph.step, 1, graph.sampled())  # fmt: skip
+    plan.callbacks, graph.callbacks = graph.callbacks, []
     accs, flow = accumulate(plan)
     graph.runs += 1
     for result, acc in zip(pending, accs, strict=True):

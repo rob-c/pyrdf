@@ -34,6 +34,7 @@ from pyrootfile.rntuple.convert import convert
 
 from . import actions
 from . import hooks as _hooks
+from .asked import asked
 from .expression import Expression
 from .graph import (
     Defined,
@@ -54,6 +55,7 @@ from .graph import (
 from .loop import DEFAULT_STEP, Batch, Plan, execute
 from .models import is_model, many_axes, model_of, split_arguments, unbraced, unranged
 from .parallel import configured_workers
+from .partway import Callback, on_partial_result
 from .snapshot import MODES, Snapshot
 from .sources import Empty, Source, open_named, wrap
 from .values import NoDefaultColumns
@@ -186,6 +188,17 @@ class Result:
     def value(self) -> Any:
         return self.GetValue()
 
+    def OnPartialResult(self, every: int, callback: Callable[[Any], Any]) -> Result:
+        """Have the event loop call ``callback(so_far)`` with this result as it stands after
+        every ``every`` entries, or once before the loop starts where ``every`` is 0."""
+        on_partial_result(self, every, lambda slot, value: callback(value))
+        return self
+
+    def OnPartialResultSlot(self, every: int, callback: Callable[[int, Any], Any]) -> Result:
+        """The same of ``callback(slot, so_far)``, the slot being the one that filled it."""
+        on_partial_result(self, every, callback)
+        return self
+
     def _set(self, value: Any) -> None:
         self._value = value
         self._ready = True
@@ -239,6 +252,8 @@ class _Graph:
         self.root = Root()
         #: The results booked since the loop last ran.
         self.pending: list[Result] = []
+        #: What looks at a result while the loop that is to run fills it: for that loop only.
+        self.callbacks: list[Callback] = []
         #: Every named filter, in the order they were made.
         self.filters: list[Filter] = []
         self.runs = 0
@@ -334,6 +349,9 @@ def _plan_of(graphs: Sequence[_Graph], pending: list[Result]) -> Plan:
     sampled = [made for graph in graphs for made in graph.sampled()]
     plan = Plan(first.source, work, filters, first.step, first.workers, sampled)
     plan.implicit = all(graph.implicit for graph in graphs)
+    for graph in graphs:
+        plan.callbacks += graph.callbacks
+        graph.callbacks = []
     return plan
 
 
@@ -550,7 +568,8 @@ class RDataFrame:
         return found
 
     def _inputs(self, expression: Expression) -> dict[str, Definition]:
-        return {name: self._columns[name] for name in expression.columns}
+        """The columns an expression reads, in the order ROOT's has them made."""
+        return {name: self._columns[name] for name in asked(expression.columns)}
 
     def _compute(
         self, compute: str | Callable[..., Any], columns: Sequence[str] | None, what: str

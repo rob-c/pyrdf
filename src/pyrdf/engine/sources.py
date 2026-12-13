@@ -141,6 +141,10 @@ class Source:
         """One column's values for the entries from ``start`` up to ``stop``."""
         raise NotImplementedError
 
+    def expect(self, names: Sequence[str], entry: int) -> None:
+        """A loop is about to read these columns in order, from ``entry`` on: a source far
+        away may send for them all at once, rather than for each as it is first asked."""
+
     def available(self, name: str, start: int, stop: int) -> Any:
         """Which of entries ``start`` to ``stop`` have a value of ``name``, as truths - or
         ``None``, as for every source but a patchwork of trees, when every entry has one."""
@@ -240,6 +244,11 @@ class Table(Source):
         if objects is None:
             return self.table[name].array(start, stop)
         return Objects(objects, objects.read(self.table[name].array(start, stop)))
+
+    def expect(self, names: Sequence[str], entry: int) -> None:
+        expect = getattr(self.table, "expect", None)
+        if expect is not None:
+            expect(names, entry)
 
     def objects(self, name: str) -> Any:
         """How ROOT's layer reads the column ``name`` as a collection of objects, if it is
