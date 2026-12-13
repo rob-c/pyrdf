@@ -138,3 +138,12 @@ def test_a_callable_called_an_entry_at_a_time_gives_one_answer_for_each() -> Non
     df = RDataFrame(3).Define("n", short, ["rdfentry_"])
     with pytest.raises(ValueError, match="the callable defining 'n' is given a batch of 3"):
         df.Sum("n").GetValue()
+
+
+@pytest.mark.parametrize("given", [list, lambda words: np.array(words, dtype=object)])
+def test_strings_are_reduced_an_entry_at_a_time(given) -> None:
+    words = given(["pear", "fig", "plum"])
+    frame = RDataFrame(3).Define("word", lambda entry: given([words[at] for at in entry]),
+                                 ["rdfentry_"])  # fmt: skip
+    assert frame.Reduce(min, "word", "z").GetValue() == "fig"
+    assert frame.Reduce(lambda a, b: a + b[0], ["word"], "").GetValue() == "pfp"

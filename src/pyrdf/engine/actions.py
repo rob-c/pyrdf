@@ -733,6 +733,8 @@ class Reduce(Action):
 
     def partial(self, batch: Batch) -> Any:
         (values,) = self.columns(batch)
+        if isinstance(values, list) or (isinstance(values, np.ndarray) and values.dtype.hasobject):
+            return functools.reduce(self.function, values, self.init)  # strings, or objects
         data = elements(self.inputs[0].name, values, self.kind)
         if isinstance(self.function, np.ufunc):
             return self.function.reduce(data, initial=self.init)
