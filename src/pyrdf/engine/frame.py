@@ -34,6 +34,7 @@ from pyrootfile.rntuple.convert import convert
 
 from . import actions
 from . import hooks as _hooks
+from .asked import asked
 from .expression import Expression
 from .graph import (
     Defined,
@@ -550,7 +551,8 @@ class RDataFrame:
         return found
 
     def _inputs(self, expression: Expression) -> dict[str, Definition]:
-        return {name: self._columns[name] for name in expression.columns}
+        """The columns an expression reads, in the order ROOT's has them made."""
+        return {name: self._columns[name] for name in asked(expression.columns)}
 
     def _compute(
         self, compute: str | Callable[..., Any], columns: Sequence[str] | None, what: str

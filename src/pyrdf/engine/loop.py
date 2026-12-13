@@ -147,7 +147,7 @@ class Batch:
         slot: int,
         block: Block | None,
         ranges: dict[int, int],
-        required: set[int] | None = None,
+        required: dict[int, int] | None = None,
     ) -> None:
         self.source = source
         self.start, self.stop = span
@@ -337,6 +337,8 @@ class Batch:
         requested by the booked results run; each is kept for when it is asked for."""
         waiting = [d for d in definition.group if (id(d), id(home)) not in self._values
                    and (d is definition or self.required is None or id(d) in self.required)]
+        places = self.required or {}
+        waiting.sort(key=lambda d: places.get(id(d), len(places)))
         for d, column in zip(waiting, self._called_in_turn(waiting, home, count), strict=True):
             self._values[(id(d), id(home))] = column
         return self._values[(id(definition), id(home))]
@@ -348,15 +350,25 @@ class Batch:
         if batched is not None:
             return [column_of(values, count) for values in batched]
         made: dict[int, list[Any]] = {id(d): [] for d in waiting}
-        calls = []
-        for d in waiting:
-            given = [made[id(each)] if id(each) in made else _rows(d, self.column(each, home))
-                     for each in d.inputs.values()]
-            calls.append((_one_entry(d), given, made[id(d)]))
-        for at in range(count):
-            for call, given, answers in calls:
-                answers.append(call(*(rows[at] for rows in given)))
+
+        def column(d: Defined, each: Definition) -> list[Any]:
+            found = made.get(id(each))
+            return _rows(d, self.column(each, home)) if found is None else found
+
+        calls = [(_one_entry(d), [column(d, each) for each in d.inputs.values()], made[id(d)])
+                 for d in waiting]
+        _in_turn(calls, count)
         return [_answered(d, made[id(d)], count) for d in waiting]
+
+
+def _in_turn(
+    calls: list[tuple[Callable[..., Any], list[list[Any]], list[Any]]], count: int
+) -> None:
+    """Every function called for an entry before any is for the next: each with its columns'
+    values there, its answer put last in the list that comes with it."""
+    for at in range(count):
+        for call, given, answers in calls:
+            answers.append(call(*(rows[at] for rows in given)))
 
 
 def _one_entry(definition: Defined) -> Callable[..., Any]:
@@ -410,7 +422,7 @@ class Plan:
         #: Whether the workers are ``EnableImplicitMT``'s: the loop then runs here, cut into
         #: the tasks ROOT's threads would take, and never in other processes.
         self.implicit = False
-        self.required = _required(self.actions, self.leaves())
+        self.required = _required(self.actions, self.filters)
 
     def __getstate__(self) -> dict[str, Any]:
         return {
@@ -469,22 +481,38 @@ class Plan:
         ]
 
 
-def _required(actions: Sequence[Any], leaves: list[Selector]) -> set[int]:
-    """Only booked results and their filters may trigger a definition's side effects."""
-    pending = [definition for action in actions for definition in action.inputs]
-    for leaf in leaves:
-        for node in chain_of(leaf):
-            if isinstance(node, Filter):
-                pending.extend(node.inputs.values())
-    found: set[int] = set()
-    while pending:
-        definition = pending.pop()
-        key = id(definition)
-        if key in found:
-            continue
-        found.add(key)
-        pending.extend(read_by(definition))
+def _required(actions: Sequence[Any], filters: Sequence[Filter]) -> dict[int, int]:
+    """The definitions the booked results and their filters ask for, each with its place in the
+    order an entry has them made in: for each result in turn the filters it is under, from the
+    first, and then what it reads - and before any of these the columns that one is made from.
+
+    Only these may be made at all, as making one may have an effect besides its value.
+    """
+    found: dict[int, int] = {}
+    for action in actions:
+        _ask(_tested(action.node), found)
+        _ask(action.inputs, found)
+    for leaf in filters:
+        _ask(_tested(leaf), found)
     return found
+
+
+def _tested(leaf: Selector) -> list[Definition]:
+    """What the filters down to ``leaf`` read, the first filter's first."""
+    tests = [node for node in chain_of(leaf) if isinstance(node, Filter)]
+    return [definition for test in tests for definition in test.inputs.values()]
+
+
+def _ask(wanted: Sequence[Definition], found: dict[int, int]) -> None:
+    """``wanted`` in turn put in ``found``, each after what it is made from."""
+    pending = [(definition, False) for definition in reversed(wanted)]
+    while pending:
+        definition, ready = pending.pop()
+        if ready:
+            found.setdefault(id(definition), len(found))
+        elif id(definition) not in found:
+            pending.append((definition, True))
+            pending.extend((each, False) for each in reversed(read_by(definition)))
 
 
 def started(plan: Plan, index: int, span: tuple[int, int], slot: int = 0) -> Block | None:

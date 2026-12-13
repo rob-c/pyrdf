@@ -126,8 +126,8 @@ class Defined(Definition):
         self.inputs = inputs
         self.selector = selector
         #: The callables called once an entry that were defined at this node, this one among
-        #: them: ROOT calls each for an entry before any for the next, in their order, and so
-        #: does the loop.
+        #: them: ROOT calls each for an entry before any for the next, and so does the loop, which
+        #: knows in what order.
         self.group: list[Defined] = [self] if self.nullary or self.by_entry else []
 
     @property
