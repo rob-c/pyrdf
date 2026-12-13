@@ -65,7 +65,10 @@ Array = Any
 
 
 def elements(name: str, values: Any, what: str) -> Array:
-    """A column's values one element at a time: a collection per entry is flattened."""
+    """A column's values one element at a time: a collection per entry is flattened. A list
+    of nothing, which a callable called for no entry leaves, says no type: it is no numbers."""
+    if isinstance(values, list) and not values:
+        return np.empty(0)
     value = from_column(name, values)
     if value.items is not None:
         raise ValueError(f"{what} takes one column, and {name!r} is several collections")
@@ -91,6 +94,8 @@ class Action:
     kind = "action"
     #: Whether its partials may be computed in worker processes.
     parallel = True
+    #: Whether there is a result to look at before the loop ends (:mod:`.partway`).
+    watched = False
 
     def __init__(self, node: Selector, inputs: Sequence[Definition]) -> None:
         self.node = node
@@ -133,6 +138,10 @@ class Action:
     def finish(self, acc: Any, flow: dict[int, tuple[int, int]]) -> Any:
         return acc
 
+    def so_far(self, acc: Any) -> Any:
+        """The result of the entries ``acc`` holds, the loop going on from ``acc`` after."""
+        return self.finish(acc, {})
+
     def abort(self, acc: Any) -> None:
         """The loop failed: let go of anything the result holds on to."""
         return None
@@ -147,6 +156,7 @@ class Count(Action):
     """``Count``: how many entries reach the node."""
 
     kind = "Count"
+    watched = True
 
     def partial(self, batch: Batch) -> Any:
         return batch.size(self.node)
@@ -259,6 +269,7 @@ class Sum(Action):
     """
 
     kind = "Sum"
+    watched = True
 
     def __init__(self, node: Selector, inputs: Sequence[Definition], initial: Any = 0) -> None:
         super().__init__(node, inputs)
@@ -283,6 +294,7 @@ class Mean(Action):
     """``Mean``: the average of every value, in ``double``; zero when there is none."""
 
     kind = "Mean"
+    watched = True
 
     def partial(self, batch: Batch) -> Any:
         (values,) = self.columns(batch)
@@ -309,6 +321,8 @@ def _limit(dtype: Any, top: bool) -> Any:
 
 class Extreme(Action):
     """``Min`` and ``Max``: of every value, in the column's own type."""
+
+    watched = True
 
     def __init__(self, node: Selector, inputs: Sequence[Definition], largest: bool) -> None:
         super().__init__(node, inputs)
@@ -438,6 +452,7 @@ class Stats(Action):
     """``Stats``: count, mean, spread and range of a column, weighted by another if given."""
 
     kind = "Stats"
+    watched = True
 
     def partial(self, batch: Batch) -> Any:
         found = [
@@ -472,6 +487,8 @@ class Histo(Action):
     order as ``hadd`` merges them, so every sum is ROOT's.
     """
 
+    watched = True
+
     def __init__(
         self,
         node: Selector,
@@ -494,6 +511,10 @@ class Histo(Action):
 
     def add(self, acc: Any, part: Any) -> Any:
         return type(acc).merge([acc, part])
+
+    def so_far(self, acc: Any) -> Any:
+        """A copy, so that what is done to it is not done to the histogram being filled."""
+        return acc.copy()
 
 
 #: How many bins ``Histo1D`` books when it is given no model, as ROOT books 128.
@@ -549,6 +570,7 @@ class AutoHisto(Action):
     """
 
     kind = "Histo1D"
+    watched = True
 
     def __init__(
         self,
@@ -612,6 +634,8 @@ class HistoND(Action):
     histogram of its own, as ROOT's helper makes a new one for each.
     """
 
+    watched = True
+
     def __init__(
         self, node: Selector, inputs: Sequence[Definition], model: Any, kind: str
     ) -> None:
@@ -642,6 +666,7 @@ class GraphAction(Action):
     """``Graph``: a point per entry - per element, of collections - in the order they came."""
 
     kind = "Graph"
+    watched = True
 
     def partial(self, batch: Batch) -> Any:
         return [_aligned(self, batch)]
@@ -681,6 +706,7 @@ class Take(Action):
     """``Take``: a column's values, entry by entry, as one array, ``Jagged`` or list."""
 
     kind = "Take"
+    watched = True
 
     def partial(self, batch: Batch) -> Any:
         return self.columns(batch)[0]
@@ -719,6 +745,7 @@ class Reduce(Action):
     """
 
     kind = "Reduce"
+    watched = True
 
     def __init__(
         self,
@@ -754,6 +781,7 @@ class Aggregate(Action):
     """
 
     kind = "Aggregate"
+    watched = True
 
     def __init__(
         self,
