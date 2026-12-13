@@ -427,6 +427,8 @@ class Plan:
         #: What looks at a result while the loop fills it.
         self.callbacks: list[Callback] = []
         self.required = _required(self.actions, self.filters)
+        #: The data's own columns the loop reads.
+        self.reads = _read_of_the_data(self.actions, self.filters)
 
     def __getstate__(self) -> dict[str, Any]:
         return {
@@ -499,6 +501,24 @@ def _required(actions: Sequence[Any], filters: Sequence[Filter]) -> dict[int, in
     for leaf in filters:
         _ask(_tested(leaf), found)
     return found
+
+
+def _read_of_the_data(actions: Sequence[Any], filters: Sequence[Filter]) -> list[str]:
+    """The columns of the data that the results and the filters are made from, by name."""
+    pending = [definition for action in actions for definition in action.inputs]
+    for leaf in [*(action.node for action in actions), *filters]:
+        pending.extend(_tested(leaf))
+    seen: set[int] = set()
+    names: dict[str, None] = {}
+    while pending:
+        definition = pending.pop()
+        if id(definition) in seen:
+            continue
+        seen.add(id(definition))
+        if isinstance(definition, SourceColumn):
+            names[definition.name] = None
+        pending.extend(read_by(definition))
+    return list(names)
 
 
 def _tested(leaf: Selector) -> list[Definition]:
@@ -600,7 +620,11 @@ def _serial(plan: Plan, tasks: list[tuple[int, int, int]], accs: list[Any]) -> I
     ranges: dict[int, int] = {}
     files = Files(plan) if plan.workers == 1 else None
     watch = Watch(plan.callbacks, plan.actions)
+    reading = None
     for task in tasks:
+        if task[2] != reading:  # once a file: what it then reads, and how fast, it learns
+            reading = task[2]
+            plan.source.expect(plan.reads, task[0])
         watch.first(partial(_nothing, plan, task[0]))
         within = OneTask(plan, task) if watch.repeated and files is None else files
         for piece in watch.pieces(task):
