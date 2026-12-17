@@ -19,6 +19,7 @@ import numpy as np
 from pyrootfile.jagged import concatenate
 from pyrootfile.rntuple import RNTuple
 
+from ..record_columns import columns
 from . import hooks as _hooks
 from .hooks import expand_chain as _expanded
 from .hooks import open_root
@@ -233,11 +234,11 @@ class Table(Source):
 
     def names(self) -> list[str]:
         if isinstance(self.table, RNTuple):
-            return list(self.table.keys())
+            return columns(self.table, self.table.keys())
         return _tree_names_cls()(self.table).names
 
     def readable(self) -> list[str]:
-        return list(self.table.readable())
+        return columns(self.table, self.table.readable())
 
     def read(self, name: str, start: int, stop: int) -> Any:
         objects = self.objects(name)
@@ -279,7 +280,7 @@ class Table(Source):
 
     def cxx_type(self, name: str) -> str | None:
         if isinstance(self.table, RNTuple):
-            return self.table.cxx_types().get(name)
+            return self.table[name].cxx_type if name in self.table else None
         objects = self.objects(name)
         return None if objects is None else objects.column_type()
 

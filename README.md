@@ -24,3 +24,10 @@ print(mean.GetValue())
 ## Licence
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+### RNTuple record columns
+
+Read a record as a whole or select nested members by their dotted paths.
+For example, `frame.Sum("track.momentum.pt")` reads the transverse momentum
+column directly. Fields inside variable-length collections keep their own
+entry numbering and remain part of the collection.

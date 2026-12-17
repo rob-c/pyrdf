@@ -123,7 +123,9 @@ class RNTupleRows:
         self.rows = rows
 
     def names(self) -> list[str]:
-        return list(self.rows.readable())
+        from .record_columns import columns
+
+        return columns(self.rows, self.rows.readable())
 
     def iterate(self, names: Sequence[str], step: int) -> Iterator[dict[str, Any]]:
         yield from self.rows.iterate(list(names), step=step, library="np")
