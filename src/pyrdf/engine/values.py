@@ -228,7 +228,8 @@ def objects_of(classname: str) -> Any:
 def _declared_classname(items: list[Any]) -> str | None:
     """The C++ class name when every item in ``items`` is an instance of one declared C++ class."""
     first_cls = type(items[0])
-    if hasattr(first_cls, "_cxx_layout_") and all(type(each) is first_cls for each in items):
+    declared = hasattr(first_cls, "_cxx_layout_") or getattr(first_cls, "__rdf_object__", False)
+    if declared and all(type(each) is first_cls for each in items):
         return str(getattr(first_cls, "__cpp_name__", first_cls.__name__))
     return None
 
@@ -261,7 +262,7 @@ def objects_column(table: Any, name: str) -> Any:
     if not hasattr(branch, "record"):  # a chain's: its first file's tree says what it holds
         branch = table.tree(0)[name]
     record = branch.record
-    if not (getattr(record, "whole", False) or getattr(record, "collection", False)):
+    if not any(getattr(record, flag, False) for flag in ("whole", "collection", "streamed")):
         return None
     classname = getattr(record, "classname", "") or ""
     return objects_of(classname)
