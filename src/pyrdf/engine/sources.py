@@ -127,6 +127,9 @@ class Source:
     #: data was made from a specification of samples; none when it was not.
     samples: Sequence[Any] = ()
 
+    def begin_loop(self) -> None:
+        """Notify a source once per run, independently of planning and worker count."""
+
     def __len__(self) -> int:
         raise NotImplementedError
 

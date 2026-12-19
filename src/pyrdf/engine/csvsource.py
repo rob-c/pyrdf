@@ -179,9 +179,13 @@ def _names(first: list[str], options: CsvOptions) -> list[str]:
 def _letters(names: list[str], fields: list[list[str]], options: CsvOptions) -> dict[str, str]:
     for name, letter in options.fColumnTypes.items():
         if name not in names:
-            raise ValueError(f'There is no column with name "{name}".')
+            message = f'There is no column with name "{name}".'
+            if not options.fHeaders and not options.fColumnNames:
+                message += ("\nSince the input csv file does not contain headers, valid column "
+                            f'names are ["Col0", ..., "{names[-1]}"].')
+            raise ValueError(message)
         if letter not in TYPES:
-            raise ValueError(f"Type alias '{letter}' is not supported. Supported type aliases are "
+            raise ValueError(f"Type alias '{letter}' is not supported.\nSupported type aliases are "
                              "'O' for boolean, 'D' for double, 'L' for Long64_t, 'T' for "
                              "std::string.")  # fmt: skip
     return {name: options.fColumnTypes.get(name) or _letter(fields, i)
@@ -215,7 +219,28 @@ def _check_widths(name: str, names: list[str], records: list[list[str]]) -> list
     return records
 
 
-def from_csv(name: str, options: CsvOptions) -> Columns:
+class CsvColumns(Columns):
+    """Distribute each input chunk separately, including a final partial chunk."""
+
+    chunk: int = -1
+    report: Callable[[int, int, str | None], None] | None = None
+
+    def begin_loop(self) -> None:
+        if self.report is not None:
+            self.report(self.chunk, len(self), self.warning)
+
+    def spans(self, low: int, high: int, step: int, slots: int) -> list[tuple[int, int]]:
+        if self.chunk <= 0:
+            return super().spans(low, high, step, slots)
+        spans = []
+        while low < high:
+            stop = min(high, (low // self.chunk + 1) * self.chunk)
+            spans.extend(super().spans(low, stop, step, slots))
+            low = stop
+        return spans
+
+
+def from_csv(name: str, options: CsvOptions) -> CsvColumns:
     """A CSV file's records as columns, the file (or URL) read whole."""
     header, records = _records(name, options)
     names = _names(header if header is not None else records[0], options)
@@ -225,6 +250,7 @@ def from_csv(name: str, options: CsvOptions) -> Columns:
     columns = {n: _converted([row[i] for row in records], letters[n], n, empty)
                for i, n in enumerate(names)}  # fmt: skip
     types = {n: TYPES[letters[n]] for n in names}
-    source = Columns(columns, types, "CSV data source", "RCsv")
+    source = CsvColumns(columns, types, "CSV data source", "RCsv")
+    source.chunk = int(options.fLinesChunkSize)
     source.warning = _warning(empty, letters)
     return source

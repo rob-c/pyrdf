@@ -747,6 +747,7 @@ def accumulate(plan: Plan) -> tuple[list[Any], dict[int, tuple[int, int]]]:
 
 def _fold(plan: Plan, accs: list[Any], totals: list[list[int]]) -> None:
     """Every task's partials, added up in task order into ``accs``, in place."""
+    plan.source.begin_loop()
     tasks = plan.tasks()
     # Implicit multithreading asks for threads, not processes: a process started beside a
     # script runs that script again to find its functions, and the script asked for neither.
