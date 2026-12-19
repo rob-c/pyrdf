@@ -173,6 +173,12 @@ def tokenize(text: str) -> list[Token]:
     tokens = []
     at = 0
     while at < len(text):
+        if text[at] == "#":
+            word = PATTERN.match(text, at + 1)
+            if word is not None and word.lastgroup == "name":
+                tokens.append(Token("name", "#" + word.group(), at))
+                at = word.end()
+                continue
         found = PATTERN.match(text, at)
         if found is None:
             raise _hooks.formula_error(

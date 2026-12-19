@@ -32,6 +32,7 @@ import numpy as np
 from pyhist.hist import Histogram
 from pyrootfile.rntuple.convert import convert
 
+from ..record_columns import SIZE_PREFIX
 from . import actions
 from . import hooks as _hooks
 from .asked import asked
@@ -245,6 +246,7 @@ class _Graph:
         if workers < 1:
             raise ValueError("workers must be at least one process")
         self.source = source
+        self.sizes: set[str] = set()
         self.workers = workers
         #: Whether the workers are ``EnableImplicitMT``'s rather than this frame's own ask.
         self.implicit = False
@@ -493,6 +495,10 @@ class RDataFrame:
         graph.implicit = workers is None  # EnableImplicitMT's, not asked for by this frame
         graph.defaults = defaults
         columns: dict[str, Definition] = {name: SourceColumn(name) for name in source.names()}
+        for size in source.size_columns():
+            alias = "#" + size[len(SIZE_PREFIX):]
+            graph.sizes.update((size, alias))
+            columns[size] = columns[alias] = SourceColumn(size)
         self._set(graph, graph.root, {**columns, **SPECIAL}, [])
 
     def _set(
@@ -931,7 +937,8 @@ class RDataFrame:
     def _in_order(self) -> list[str]:
         """Every column: those defined here first, in turn, then the data's - as ``Snapshot``."""
         mine = [name for name in self._defined if name in self._columns]
-        return mine + [name for name in self._columns if name not in SPECIAL and name not in mine]
+        return mine + [name for name in self._columns if name not in SPECIAL and name not in mine
+                       and name not in self._graph.sizes]
 
     @property
     def columns(self) -> list[str]:
@@ -966,7 +973,7 @@ class RDataFrame:
         result_type: str | None = getattr(
             getattr(definition, "compute", None), "_rdf_return_type", None
         )
-        declared = (self._graph.source.cxx_type(name)
+        declared = (self._graph.source.cxx_type(definition.name)
                     if isinstance(definition, SourceColumn) else result_type)
         if declared:
             return declared
@@ -1348,6 +1355,11 @@ class RDataFrame:
         if mode not in MODES:
             raise ValueError(f"Snapshot's mode is one of {', '.join(MODES)}, not {mode!r}")
         names = self._names(columns, None, "Snapshot")
+        if rntuple and (columns is None or (isinstance(columns, str) and not columns)):
+            # Writing a record already writes every one of its member fields.
+            selected = set(names)
+            names = [n for n in names if n.partition(".")[0] not in selected or "." not in n
+                     or self._made(n)]
         if not names:
             raise ValueError("Snapshot has no columns to write: name at least one")
         writing, names = self._with_variations(names) if include_variations else (self, names)
@@ -1356,6 +1368,12 @@ class RDataFrame:
             writing._node, inputs, (tree_name, filename), rntuple, compression, mode, auto_flush,
             vector_factory, level, ntuple_options, overwrite,
         )
+        if rntuple:
+            for output, source in zip(action.output_names, inputs, strict=True):
+                if isinstance(source, SourceColumn):
+                    spec = self._graph.source.ntuple_spec(source.name)
+                    if spec is not None:
+                        action.declared[output] = spec
         result = _Reopened(self._book(action), self._graph, action.output_names)
         return result if lazy else result.GetValue()
 

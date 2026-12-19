@@ -110,3 +110,65 @@ def test_html_display_escapes_data_and_print_alone_limits_collection_rows(monkey
     d.Print([d.EPrintFormat.kHtml])
     assert "...<" in printed[0] and "3</td>" not in printed[0]
     assert printed[0].endswith("</table>")
+
+
+def test_projected_members_reuse_the_collection_offsets_and_preserve_their_schema():
+    import numpy as np
+    import pytest
+    from pyrootfile.rntuple.writer import CollectionSpec, RecordSpec, WritableRNTuple
+
+    class Memory:
+        name = "events.root"
+        _algorithm = None
+        _codes = 0
+        closed = False
+
+        def __init__(self):
+            self._file = self
+            self.data = bytearray()
+
+        def _put(self, classname, name, title, payload, cycle, **options):
+            offset = len(self.data)
+            self.data.extend(payload)
+            if classname == "ROOT::RNTuple":
+                self.anchor = payload
+            return offset, len(payload)
+
+        def read(self, offset, size):
+            return bytes(self.data[offset:offset + size])
+
+    file = Memory()
+    track = RecordSpec("Track", [("pt", np.float32)], (2, 123))
+    tracks = CollectionSpec("std::vector<Track>", track)
+    jets = CollectionSpec("std::vector<Jet>", RecordSpec("Jet", [("tracks", tracks)]))
+    writer = WritableRNTuple(file, "events", {"jets": jets}, 1, cluster_size=1)
+    writer.fill(jets=[])
+    writer.fill(jets=[{"tracks": [{"pt": 1.5}, {"pt": 3.5}]}, {"tracks": []}])
+    writer._finish()
+    table = rntuple.RNTuple._anchored("events", file.anchor, file)
+    source = Table(table)
+    key = "jets.tracks.pt"
+    assert source.names() == ["jets", "jets.tracks", key]
+    assert source.cxx_type(key) == "std::vector<std::vector<float>>"
+    assert source.size_columns() == ["R_rdf_sizeof_" + path for path in source.names()]
+    assert source.read("R_rdf_sizeof_jets", 0, 2).tolist() == [0, 2]
+    assert source.cxx_type("R_rdf_sizeof_jets") == "std::uint64_t"
+    assert source.ntuple_spec("R_rdf_sizeof_jets") == np.dtype("uint64")
+    frame = RDataFrame(table)
+    assert frame.GetColumnNames() == source.names()
+    assert frame.Max("#jets").GetValue() == 2
+    assert frame.GetColumnType("#jets") == "std::uint64_t"
+    assert frame.Define("n", "#jets + 1").Sum("n").GetValue() == 4
+    assert source.cxx_type("jets.unknown") is None
+    with pytest.raises(KeyError):
+        source.read("jets.unknown", 0, 1)
+    assert source.ntuple_spec("jets.tracks").item.item.stamp == (2, 123)
+    assert source.ntuple_spec(key).item.item == np.dtype("float32")
+    counts = source.read("R_rdf_sizeof_jets.tracks.pt", 0, 2)
+    assert counts.content.tolist() == [2, 0] and counts.offsets.tolist() == [0, 0, 2]
+    assert [[list(row) for row in entry] for entry in source.read(key, 1, 2)] == [[[1.5, 3.5], []]]
+    batches = list(pyrdf.from_pyntuple(table).iterate([key], 1))
+    assert batches[0] == {key: [[]]}
+    assert [list(row) for row in batches[1][key][0]] == [[1.5, 3.5], []]
+    assert table["jets"].cxx_type == "std::vector<Jet>"
+    assert table["jets"].array()[1][0]["tracks"][0] == {"pt": 1.5}

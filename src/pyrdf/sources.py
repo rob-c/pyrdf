@@ -128,6 +128,16 @@ class RNTupleRows:
         return columns(self.rows, self.rows.readable())
 
     def iterate(self, names: Sequence[str], step: int) -> Iterator[dict[str, Any]]:
+        from pyrootfile.rntuple import RNTuple
+
+        from .record_columns import column
+
+        if isinstance(self.rows, RNTuple) and any(name not in self.rows for name in names):
+            fields = {name: column(self.rows, name) for name in names}
+            for start in range(0, len(self.rows), step):
+                stop = min(len(self.rows), start + step)
+                yield {name: field.array(start, stop) for name, field in fields.items()}
+            return
         yield from self.rows.iterate(list(names), step=step, library="np")
 
 

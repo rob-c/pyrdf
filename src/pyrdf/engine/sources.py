@@ -19,7 +19,7 @@ import numpy as np
 from pyrootfile.jagged import concatenate
 from pyrootfile.rntuple import RNTuple
 
-from ..record_columns import columns
+from ..record_columns import column, columns, declaration, sizes
 from . import hooks as _hooks
 from .hooks import expand_chain as _expanded
 from .hooks import open_root
@@ -192,6 +192,14 @@ class Source:
         ``step`` entries each, however many ``slots`` there are to read them."""
         return [(at, min(at + step, high)) for at in range(low, high, step)]
 
+    def size_columns(self) -> list[str]:
+        """Virtual columns available to expressions and explicit selections."""
+        return []
+
+    def ntuple_spec(self, name: str) -> Any:
+        """A declaration supplied by the original file, if available."""
+        return None
+
     def cxx_type(self, name: str) -> str | None:
         """The C++ type the data declares a column as, when it says so itself."""
         raise NotImplementedError
@@ -244,6 +252,8 @@ class Table(Source):
         return columns(self.table, self.table.readable())
 
     def read(self, name: str, start: int, stop: int) -> Any:
+        if isinstance(self.table, RNTuple):
+            return column(self.table, name).array(start, stop)
         objects = self.objects(name)
         if objects is None:
             return self.table[name].array(start, stop)
@@ -281,9 +291,23 @@ class Table(Source):
             return _tree_file(self.table)
         return str(self.table._store.source.name)
 
+    def size_columns(self) -> list[str]:
+        return sizes(self.table) if isinstance(self.table, RNTuple) else []
+
+    def ntuple_spec(self, name: str) -> Any:
+        if isinstance(self.table, RNTuple):
+            return declaration(column(self.table, name).node)
+        return None
+
     def cxx_type(self, name: str) -> str | None:
         if isinstance(self.table, RNTuple):
-            return self.table[name].cxx_type if name in self.table else None
+            try:
+                kind = column(self.table, name).cxx_type
+                if kind.startswith("ROOT::RNTupleCardinality<"):
+                    return kind.partition("<")[2][:-1]
+                return kind
+            except KeyError:
+                return None
         objects = self.objects(name)
         return None if objects is None else objects.column_type()
 
@@ -391,6 +415,12 @@ class Joined(Source):
 
     def readable(self) -> list[str]:
         return self.parts()[0].readable()
+
+    def size_columns(self) -> list[str]:
+        return self.parts()[0].size_columns()
+
+    def ntuple_spec(self, name: str) -> Any:
+        return self.parts()[0].ntuple_spec(name)
 
     def cxx_type(self, name: str) -> str | None:
         return self.parts()[0].cxx_type(name)

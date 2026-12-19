@@ -90,6 +90,7 @@ class Snapshot(Action):
         super().__init__(node, inputs)
         self.tree_name, self.filename = target
         self.rntuple = rntuple
+        self.declared: dict[str, Any] = {}
         self.compression = compression
         self.level = level
         self.ntuple_options = dict(ntuple_options or {})
@@ -130,7 +131,10 @@ class Snapshot(Action):
                     )
                 target_dir.delete(leaf_name)
         if self.rntuple:
-            fields = {name: field_of(name, values) for name, values in part.items()}
+            fields = {
+                name: self.declared[name] if name in self.declared else field_of(name, values)
+                for name, values in part.items()
+            }
             writing.table = target_dir.rntuple(leaf_name, fields, **self.ntuple_options)
         else:
             columns = {
