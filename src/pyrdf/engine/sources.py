@@ -430,6 +430,11 @@ def _targets(files: Any) -> list[str]:
 
 
 def _is_ntuple(name: str, file: Any) -> bool:
+    if "/" in name:
+        try:
+            return bool(file.key(name).classname == "ROOT::RNTuple")
+        except KeyError:
+            return False
     return file.classnames().get(name.rpartition(";")[0] or name) == "ROOT::RNTuple"
 
 

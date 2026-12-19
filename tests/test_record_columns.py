@@ -56,3 +56,57 @@ def test_each_snapshot_selects_its_vector_branch_independently(monkeypatch):
     assert snapshot._tree_spec("v", [], action.vector_factory) == ("custom", "i")
     default = snapshot.Snapshot(None, [], ("u", "file"), False, None, "UPDATE")
     assert default.vector_factory is snapshot.Vector
+
+
+def test_snapshot_passes_frozen_page_and_compression_options_to_each_writer(monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+    import pytest
+
+    from pyrdf.engine import snapshot
+
+    opened, declared, deleted = [], [], []
+
+    def make(path, **options):
+        opened.append((path, options))
+        return SimpleNamespace(
+            classname_of=lambda name: "ROOT::RNTuple",
+            delete=deleted.append,
+            rntuple=lambda name, fields, **kw: declared.append((name, list(fields), kw)),
+        )
+
+    monkeypatch.setattr(snapshot, "update", make)
+    pages = {"page_size": 1024, "page_checksums": False}
+    action = snapshot.Snapshot(None, [SimpleNamespace(name="p.x")], ("n", "file"), True,
+                               "zlib", "UPDATE", level=4, ntuple_options=pages, overwrite=False)
+    pages.clear()
+    assert action.output_names == ["p_x"]
+    writing = action._open()
+    part = {"p_x": np.array([42])}
+    with pytest.raises(ValueError, match="already present"):
+        action._declare(writing, part)
+    assert not deleted
+    action.overwrite = True
+    action._declare(writing, part)
+    assert opened == [("file", {"compression": "zlib", "level": 4})]
+    assert declared == [("n", ["p_x"], {"page_size": 1024, "page_checksums": False})]
+    assert deleted == ["n"]
+    with pytest.raises(ValueError, match="distinct"):
+        snapshot.Snapshot(None, [SimpleNamespace(name=k) for k in ("p.x", "p_x")],
+                          ("n", "file"), True, None, "RECREATE")
+
+
+def test_html_display_escapes_data_and_print_alone_limits_collection_rows(monkeypatch):
+    from pyrdf.engine import report
+
+    printed = []
+    monkeypatch.setattr(report, "printf", printed.append)
+    d = report.Display({"<x>": [[1, 2, 3]], "label": ["a&b"]}, 1, 1)
+    html = d.AsString(report.Display.RPrintOptions(report.Display.EPrintFormat.kHtml))
+    assert '&lt;x&gt;</th>' in html and '"a&amp;b"</td>' in html
+    assert html.count("border-top: 1px dotted") == 1 and html.count("<tr ") == 5
+    assert "..." not in d.AsString()
+    d.Print([d.EPrintFormat.kHtml])
+    assert "...<" in printed[0] and "3</td>" not in printed[0]
+    assert printed[0].endswith("</table>")

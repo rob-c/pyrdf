@@ -83,11 +83,22 @@ class Snapshot(Action):
         mode: str,
         auto_flush: int = 0,
         vector_factory: Callable[[str], Any] | None = None,
+        level: int | None = None,
+        ntuple_options: dict[str, Any] | None = None,
+        overwrite: bool | None = None,
     ) -> None:
         super().__init__(node, inputs)
         self.tree_name, self.filename = target
         self.rntuple = rntuple
         self.compression = compression
+        self.level = level
+        self.ntuple_options = dict(ntuple_options or {})
+        self.overwrite = overwrite
+        self.output_names = [
+            each.name.replace(".", "_") if rntuple else each.name for each in inputs
+        ]
+        if len(set(self.output_names)) != len(inputs):
+            raise ValueError("Snapshot needs distinct output column names after renaming.")
         self.mode = mode
         #: ``RSnapshotOptions::fAutoFlush``: entries per cluster of a tree, when positive.
         self.auto_flush = auto_flush
@@ -99,21 +110,28 @@ class Snapshot(Action):
         raise _hooks.unvariable("Snapshot")
 
     def partial(self, batch: Batch) -> Any:
-        return {
-            each.name: values
-            for each, values in zip(self.inputs, self.columns(batch), strict=False)
-        }
+        return dict(zip(self.output_names, self.columns(batch), strict=True))
 
     def _open(self) -> _Writing:
-        if self.mode == "UPDATE":
-            return _Writing(update(self.filename, compression=self.compression))
-        return _Writing(create(self.filename, compression=self.compression))
+        opener = update if self.mode == "UPDATE" else create
+        options = {} if self.level is None else {"level": self.level}
+        return _Writing(opener(self.filename, compression=self.compression, **options))
 
     def _declare(self, writing: _Writing, part: dict[str, Any]) -> None:
         target_dir, leaf_name = _target_dir(writing.file, self.tree_name)
+        if self.mode == "UPDATE" and self.overwrite is not None:
+            if target_dir.classname_of(leaf_name) is not None:
+                if not self.overwrite:
+                    raise ValueError(
+                        f'Snapshot: object "{self.tree_name}" already present in file '
+                        f'"{self.filename}". If you want to delete the original object and write '
+                        "another, please set the 'fOverwriteIfExists' option to true "
+                        "in RSnapshotOptions."
+                    )
+                target_dir.delete(leaf_name)
         if self.rntuple:
             fields = {name: field_of(name, values) for name, values in part.items()}
-            writing.table = target_dir.rntuple(leaf_name, fields)
+            writing.table = target_dir.rntuple(leaf_name, fields, **self.ntuple_options)
         else:
             columns = {
                 name: _tree_spec(name, values, self.vector_factory) for name, values in part.items()
@@ -121,7 +139,17 @@ class Snapshot(Action):
             writing.table = target_dir.tree(leaf_name, columns)
 
     def merge(self, acc: Any, part: Any) -> Any:
-        writing = self._open() if acc is None else acc
+        if acc is not None:
+            return self._append(acc, part)
+        writing = self._open()
+        try:
+            return self._append(writing, part)
+        except BaseException:
+            # The loop cannot abort a writer it has not received yet.
+            self.abort(writing)
+            raise
+
+    def _append(self, writing: _Writing, part: dict[str, Any]) -> _Writing:
         count = len(next(iter(part.values()))) if part else 0
         if not count:
             writing.last = part

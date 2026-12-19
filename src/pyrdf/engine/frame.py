@@ -1174,7 +1174,8 @@ class RDataFrame:
             chosen = self._readable(order)
         elif isinstance(columns, str):
             pattern = re.compile(columns)
-            chosen = [name for name in order if pattern.search(name)]
+            matches = pattern.fullmatch if what == "Snapshot" and columns else pattern.search
+            chosen = [name for name in order if matches(name)]
         else:
             chosen = list(columns)
         left_out = set(_as_names(exclude or []))
@@ -1327,6 +1328,9 @@ class RDataFrame:
         auto_flush: int = 0,
         include_variations: bool = False,
         vector_factory: Callable[[str], Any] | None = None,
+        level: int | None = None,
+        ntuple_options: dict[str, Any] | None = None,
+        overwrite: bool | None = None,
     ) -> Any:
         """Write the entries reaching here, and the columns asked for, to a new file.
 
@@ -1350,9 +1354,9 @@ class RDataFrame:
         inputs = writing._columns_of(names, "Snapshot")
         action = Snapshot(
             writing._node, inputs, (tree_name, filename), rntuple, compression, mode, auto_flush,
-            vector_factory,
+            vector_factory, level, ntuple_options, overwrite,
         )
-        result = _Reopened(self._book(action), self._graph, names)
+        result = _Reopened(self._book(action), self._graph, action.output_names)
         return result if lazy else result.GetValue()
 
     def _with_variations(self, names: list[str]) -> tuple[RDataFrame, list[str]]:

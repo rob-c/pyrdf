@@ -10,6 +10,10 @@ a line down its cell.
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from enum import IntEnum
+from html import escape
+from itertools import zip_longest
 from typing import Any
 
 import numpy as np
@@ -137,7 +141,7 @@ def _text(value: Any) -> str:
         return f"{float(value):f}"
     if isinstance(value, (bytes, np.bytes_)):
         value = value.decode(errors="replace")
-    if isinstance(value, str):
+    if isinstance(value, str) or hasattr(value, "c_str"):
         return f'"{value}"'
     return str(value)
 
@@ -145,7 +149,7 @@ def _text(value: Any) -> str:
 def _collection(value: Any) -> bool:
     """Is this a collection of values - an array, a list, a ``std::vector`` - not one value?"""
     sized = hasattr(value, "__len__") and hasattr(value, "__iter__")
-    return sized and not isinstance(value, (str, bytes, np.generic))
+    return sized and not isinstance(value, (str, bytes, np.generic)) and not hasattr(value, "c_str")
 
 
 def _inner(value: Any) -> str:
@@ -158,12 +162,16 @@ def _inner(value: Any) -> str:
     return _text(value)
 
 
-def _cell(value: Any, limit: int) -> list[str]:
+def _cell(value: Any, limit: int | None, kind: str = "") -> list[str]:
     """A value as the lines of its cell: one for a number, one per element of a collection."""
+    if kind.startswith(("std::unique_ptr<", "std::shared_ptr<")) and value is None:
+        return [kind.partition("<")[0] + " -> nullptr"]
+    if kind == "char*":
+        return [str(value)]
     if _collection(value):
         text = str if isinstance(value, tuple) else _element
         items = [text(item) for item in list(value)[:limit]]
-        if len(value) > limit:
+        if limit is not None and len(value) > limit:
             items.append("...")
         return items or [""]
     return [_text(value)]
@@ -172,6 +180,38 @@ def _cell(value: Any, limit: int) -> list[str]:
 def _element(value: Any) -> str:
     """An element of a collection's cell: a value, or a collection of its own on one line."""
     return _inner(value) if _collection(value) else _text(value)
+
+
+def _html_row(values: Sequence[str], colour: str, border: bool, tag: str = "td") -> str:
+    rule = "border-top: 1px dotted; " if border else ""
+    style = "padding: 1px 4px; border-right: 1px solid"
+    cells = "".join(
+        f'    <{tag} style="{style}">{escape(value, quote=False)}</{tag}>\n' for value in values
+    )
+    return f'  <tr style="{rule}background: #{colour}">\n{cells}  </tr>\n'
+
+
+def _html(header: list[str], table: list[list[list[str]]]) -> str:
+    """Shade whole entries together, even when a collection spans several lines."""
+    lines = ['<table style="border: 1px solid black; border-collapse: collapse;">\n']
+    colour = "fff"
+    lines.append(_html_row(header, colour, False, "th"))
+    for cells in table:
+        colour = "eee" if colour == "fff" else "fff"
+        for index, row in enumerate(zip_longest(*cells, fillvalue="")):
+            lines.append(_html_row(row, colour, index == 0))
+    lines.append(_html_row([""] * len(header), colour, False))
+    return "".join(lines) + "</table>"
+
+
+class EPrintFormat(IntEnum):
+    kMarkdown = 0
+    kHtml = 1
+
+
+@dataclass
+class RPrintOptions:
+    fFormat: EPrintFormat = EPrintFormat.kMarkdown
 
 
 class Display:
@@ -186,26 +226,46 @@ class Display:
         self.columns = columns
         self.rows = rows
         self.elements = elements
+        self.types: dict[str, str] = {}
         #: Each row's entry number, which ROOT's box shows as its ``Row`` - the rows' own
         #: numbers, from zero, for a box made of columns alone.
         self.entries = list(range(rows)) if entries is None else list(entries)
 
-    def _cells(self) -> list[list[list[str]]]:
+    EPrintFormat = EPrintFormat
+    RPrintOptions = RPrintOptions
+
+    def _cells(self, limit: int | None) -> list[list[list[str]]]:
         return [
             [[str(self.entries[row])]]
-            + [_cell(_at(values, row), self.elements) for values in self.columns.values()]
+            + [_cell(_at(values, row), limit, self.types.get(name, ""))
+               for name, values in self.columns.items()]
             for row in range(self.rows)
         ]
 
-    def AsString(self) -> str:
+    def AsString(self, options: Any = None) -> str:
         """The box, as ROOT's ``RDisplay::AsString`` draws it, every line ended.
 
         Nothing marks entries left out: ROOT's box ends at the last rule
         whether or not the data had more entries than were asked for.
         """
+        return self._render(options, False)
+
+    def _render(self, options: Any, printing: bool, narrow: bool = False) -> str:
         header = ["Row", *self.columns]
-        table = self._cells()
+        table = self._cells(self.elements if printing else None)
+        if isinstance(options, (list, tuple)):
+            options = RPrintOptions(*options)
+        if getattr(options, "fFormat", options) == EPrintFormat.kHtml:
+            return _html(header, table)
         widths = _widths(header, table)
+        if narrow:
+            for index in range(2, len(widths)):
+                if sum(widths[:index + 1]) > 100:
+                    header[index:] = ["..."]
+                    widths[index:] = [3]
+                    for row in table:
+                        row[index:] = [["..."] * max(map(len, row[:index]))]
+                    break
         rule = "+" + "+".join("-" * (width + 2) for width in widths) + "+"
         lines = [rule, _line(header, widths), rule]
         for cells in table:
@@ -214,11 +274,11 @@ class Display:
         return "".join(line + "\n" for line in lines)
 
     def __str__(self) -> str:
-        return self.AsString()
+        return self._render(None, True)
 
-    def Print(self) -> None:
+    def Print(self, options: Any = None) -> None:
         """The box on ``std::cout``, unflushed as ROOT leaves it: after a script's own prints."""
-        printf(self.AsString())
+        printf(self._render(options, True, narrow=True))
 
     as_string = AsString
     print = Print
