@@ -14,7 +14,7 @@ place it was going as it was: no file is better than half of one.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -82,6 +82,7 @@ class Snapshot(Action):
         compression: str | None,
         mode: str,
         auto_flush: int = 0,
+        vector_factory: Callable[[str], Any] | None = None,
     ) -> None:
         super().__init__(node, inputs)
         self.tree_name, self.filename = target
@@ -90,6 +91,7 @@ class Snapshot(Action):
         self.mode = mode
         #: ``RSnapshotOptions::fAutoFlush``: entries per cluster of a tree, when positive.
         self.auto_flush = auto_flush
+        self.vector_factory = Vector if vector_factory is None else vector_factory
 
     def anew(self, node: Selector, inputs: Sequence[Definition], key: str) -> Action:
         """A file is written once: its variations are branches of it, which the options ask
@@ -113,7 +115,9 @@ class Snapshot(Action):
             fields = {name: field_of(name, values) for name, values in part.items()}
             writing.table = target_dir.rntuple(leaf_name, fields)
         else:
-            columns = {name: _tree_spec(name, values) for name, values in part.items()}
+            columns = {
+                name: _tree_spec(name, values, self.vector_factory) for name, values in part.items()
+            }
             writing.table = target_dir.tree(leaf_name, columns)
 
     def merge(self, acc: Any, part: Any) -> Any:
@@ -163,7 +167,7 @@ def _target_dir(file: Any, tree_name: str) -> tuple[Any, str]:
     return file.mkdir(parent), leaf
 
 
-def _tree_spec(name: str, values: Any) -> Any:
+def _tree_spec(name: str, values: Any, vector: Callable[[str], Any] = Vector) -> Any:
     """A column's branch: a collection of numbers per entry - an ``RVec`` - is the
     ``std::vector`` branch ROOT's ``Snapshot`` writes it as, not a counted array, and a
     collection of objects or declared C++ class is written through its object kind."""
@@ -171,7 +175,7 @@ def _tree_spec(name: str, values: Any) -> Any:
         return values.kind.spec(name)
     spec = column_of(name, values)
     if isinstance(spec, tuple) and spec[1] is None:
-        return Vector(VECTOR_CODES[np.dtype(spec[0]).name])
+        return vector(VECTOR_CODES[np.dtype(spec[0]).name])
     return spec
 
 

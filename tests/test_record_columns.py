@@ -39,3 +39,20 @@ def test_a_streamed_class_can_supply_its_own_object_handler(monkeypatch):
     assert values.objects_from([point, 1]) is None
     record = SimpleNamespace(streamed=True, classname="model::Point")
     assert values.objects_column({"p": SimpleNamespace(record=record)}, "p") is handler
+
+
+def test_each_snapshot_selects_its_vector_branch_independently(monkeypatch):
+    import numpy as np
+
+    from pyrdf.engine import snapshot
+
+    monkeypatch.setattr(snapshot, "column_of", lambda name, values: (np.dtype("int32"), None))
+
+    def chosen(code):
+        return "custom", code
+
+    action = snapshot.Snapshot(None, [], ("t", "file"), False, None, "RECREATE",
+                               vector_factory=chosen)
+    assert snapshot._tree_spec("v", [], action.vector_factory) == ("custom", "i")
+    default = snapshot.Snapshot(None, [], ("u", "file"), False, None, "UPDATE")
+    assert default.vector_factory is snapshot.Vector

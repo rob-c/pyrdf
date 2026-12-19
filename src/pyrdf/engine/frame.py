@@ -1326,6 +1326,7 @@ class RDataFrame:
         lazy: bool = False,
         auto_flush: int = 0,
         include_variations: bool = False,
+        vector_factory: Callable[[str], Any] | None = None,
     ) -> Any:
         """Write the entries reaching here, and the columns asked for, to a new file.
 
@@ -1337,7 +1338,8 @@ class RDataFrame:
         ``auto_flush`` - ROOT's ``fAutoFlush`` - ends a cluster of the tree
         every so many entries. ``include_variations`` - ROOT's
         ``fIncludeVariations`` - writes a branch for every tag of every column
-        ``Vary`` gave variations to.
+        ``Vary`` gave variations to. A ``vector_factory`` can select a different
+        container for numeric tree columns by their array type code.
         """
         if mode not in MODES:
             raise ValueError(f"Snapshot's mode is one of {', '.join(MODES)}, not {mode!r}")
@@ -1347,7 +1349,8 @@ class RDataFrame:
         writing, names = self._with_variations(names) if include_variations else (self, names)
         inputs = writing._columns_of(names, "Snapshot")
         action = Snapshot(
-            writing._node, inputs, (tree_name, filename), rntuple, compression, mode, auto_flush
+            writing._node, inputs, (tree_name, filename), rntuple, compression, mode, auto_flush,
+            vector_factory,
         )
         result = _Reopened(self._book(action), self._graph, names)
         return result if lazy else result.GetValue()
