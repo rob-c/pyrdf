@@ -91,6 +91,7 @@ class Snapshot(Action):
         self.tree_name, self.filename = target
         self.rntuple = rntuple
         self.declared: dict[str, Any] = {}
+        self.converters: dict[str, Callable[[Any], Any]] = {}
         self.compression = compression
         self.level = level
         self.ntuple_options = dict(ntuple_options or {})
@@ -111,7 +112,13 @@ class Snapshot(Action):
         raise _hooks.unvariable("Snapshot")
 
     def partial(self, batch: Batch) -> Any:
-        return dict(zip(self.output_names, self.columns(batch), strict=True))
+        part = dict(zip(self.output_names, self.columns(batch), strict=True))
+        for name, convert in self.converters.items():
+            rows = convert(part[name])
+            if len(rows) != len(part[name]):
+                raise ValueError(f"Snapshot converter for {name!r} changed the entry count")
+            part[name] = rows
+        return part
 
     def _open(self) -> _Writing:
         opener = update if self.mode == "UPDATE" else create

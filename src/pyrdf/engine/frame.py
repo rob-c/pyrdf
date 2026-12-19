@@ -1337,6 +1337,7 @@ class RDataFrame:
         vector_factory: Callable[[str], Any] | None = None,
         level: int | None = None,
         ntuple_options: dict[str, Any] | None = None,
+        ntuple_fields: dict[str, tuple[Any, Callable[[Any], Any] | None]] | None = None,
         overwrite: bool | None = None,
     ) -> Any:
         """Write the entries reaching here, and the columns asked for, to a new file.
@@ -1351,6 +1352,9 @@ class RDataFrame:
         ``fIncludeVariations`` - writes a branch for every tag of every column
         ``Vary`` gave variations to. A ``vector_factory`` can select a different
         container for numeric tree columns by their array type code.
+        For RNTuple output, each entry in ``ntuple_fields`` maps an input name
+        to its field declaration and an optional batch converter. Converters
+        run after selection and must preserve entry order and count.
         """
         if mode not in MODES:
             raise ValueError(f"Snapshot's mode is one of {', '.join(MODES)}, not {mode!r}")
@@ -1370,7 +1374,12 @@ class RDataFrame:
         )
         if rntuple:
             for output, source in zip(action.output_names, inputs, strict=True):
-                if isinstance(source, SourceColumn):
+                if ntuple_fields and source.name in ntuple_fields:
+                    spec, converter = ntuple_fields[source.name]
+                    action.declared[output] = spec
+                    if converter is not None:
+                        action.converters[output] = converter
+                elif isinstance(source, SourceColumn):
                     spec = self._graph.source.ntuple_spec(source.name)
                     if spec is not None:
                         action.declared[output] = spec

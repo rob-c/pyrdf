@@ -175,3 +175,23 @@ def test_projected_members_reuse_the_collection_offsets_and_preserve_their_schem
     assert [list(row) for row in batches[1][key][0]] == [[1.5, 3.5], []]
     assert table["jets"].cxx_type == "std::vector<Jet>"
     assert table["jets"].array()[1][0]["tracks"][0] == {"pt": 1.5}
+
+
+def test_snapshot_converts_selected_batches_under_the_written_field_name(monkeypatch):
+    import pytest
+
+    table = rntuple.open(Path(__file__).parent / "data/rntuple/nested.root")
+    frame = RDataFrame(table)
+    fields = {"track.id": ("double", lambda rows: [float(x) for x in rows]),
+              "track.momentum.pt": ("float", None)}
+    result = frame.Snapshot("n", "out.root", list(fields), rntuple=True, lazy=True,
+                            ntuple_fields=fields)
+    action = result._action
+    assert action.declared == {"track_id": "double", "track_momentum_pt": "float"}
+    monkeypatch.setattr(action, "columns", lambda batch: [[3, 5], [1.5, 2.5]])
+    part = action.partial(None)
+    assert part == {"track_id": [3., 5.], "track_momentum_pt": [1.5, 2.5]}
+    assert isinstance(part["track_id"][0], float)
+    action.converters["track_id"] = lambda rows: []
+    with pytest.raises(ValueError, match="changed the entry count"):
+        action.partial(None)
