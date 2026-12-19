@@ -195,3 +195,26 @@ def test_snapshot_converts_selected_batches_under_the_written_field_name(monkeyp
     action.converters["track_id"] = lambda rows: []
     with pytest.raises(ValueError, match="changed the entry count"):
         action.partial(None)
+
+
+def test_computed_objects_can_describe_and_convert_each_selected_batch():
+    from types import SimpleNamespace
+
+    import pytest
+
+    from pyrdf.engine.values import Objects
+
+    action = RDataFrame(2).Snapshot("n", "out.root", ["rdfentry_"], rntuple=True, lazy=True)._action
+    kind = SimpleNamespace(ntuple_field=lambda rows: ("int", [r.x for r in rows]))
+    for x in (1, 3):
+        part = {"v": Objects(kind, [SimpleNamespace(x=x)])}
+        action._object_fields(part)
+        assert part == {"v": [x]}
+        assert action._inferred == {"v": "int"}
+    kind.ntuple_field = lambda rows: ("int", [])
+    with pytest.raises(ValueError, match="changed the entry count"):
+        action._object_fields({"v": Objects(kind, [None])})
+    action.declared["v"] = "double"
+    kept = {"v": Objects(kind, [None]), "w": Objects(None, []), "x": [1]}
+    action._object_fields(kept)
+    assert isinstance(kept["v"], Objects) and isinstance(kept["w"], Objects)

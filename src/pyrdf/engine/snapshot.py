@@ -91,6 +91,7 @@ class Snapshot(Action):
         self.tree_name, self.filename = target
         self.rntuple = rntuple
         self.declared: dict[str, Any] = {}
+        self._inferred: dict[str, Any] = {}
         self.converters: dict[str, Callable[[Any], Any]] = {}
         self.compression = compression
         self.level = level
@@ -138,8 +139,9 @@ class Snapshot(Action):
                     )
                 target_dir.delete(leaf_name)
         if self.rntuple:
+            specs = self._inferred | self.declared
             fields = {
-                name: self.declared[name] if name in self.declared else field_of(name, values)
+                name: specs[name] if name in specs else field_of(name, values)
                 for name, values in part.items()
             }
             writing.table = target_dir.rntuple(leaf_name, fields, **self.ntuple_options)
@@ -160,7 +162,27 @@ class Snapshot(Action):
             self.abort(writing)
             raise
 
+    def _object_fields(self, part: dict[str, Any]) -> None:
+        """A computed object column can supply its schema and serialise one selected batch.
+
+        Resolve this on the writing thread. Explicit field declarations have priority,
+        and the file keeps the schema of its first non-empty batch.
+        """
+        for name, values in part.items():
+            if not isinstance(values, Objects) or name in self.declared:
+                continue
+            adapter = getattr(values.kind, "ntuple_field", None)
+            if adapter is None:
+                continue
+            spec, rows = adapter(values.rows)
+            if len(rows) != len(values):
+                raise ValueError(f"Snapshot adapter for {name!r} changed the entry count")
+            self._inferred[name] = spec
+            part[name] = rows
+
     def _append(self, writing: _Writing, part: dict[str, Any]) -> _Writing:
+        if self.rntuple:
+            self._object_fields(part)
         count = len(next(iter(part.values()))) if part else 0
         if not count:
             writing.last = part
