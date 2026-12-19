@@ -142,15 +142,18 @@ def test_projected_members_reuse_the_collection_offsets_and_preserve_their_schem
     tracks = CollectionSpec("std::vector<Track>", track)
     jets = CollectionSpec("std::vector<Jet>", RecordSpec("Jet", [("tracks", tracks)]))
     writer = WritableRNTuple(file, "events", {"jets": jets}, 1, cluster_size=1)
+    writer.project("njets", "ROOT::RNTupleCardinality<std::uint32_t>", "jets")
     writer.fill(jets=[])
     writer.fill(jets=[{"tracks": [{"pt": 1.5}, {"pt": 3.5}]}, {"tracks": []}])
     writer._finish()
     table = rntuple.RNTuple._anchored("events", file.anchor, file)
     source = Table(table)
     key = "jets.tracks.pt"
-    assert source.names() == ["jets", "jets.tracks", key]
+    assert source.names() == ["jets", "jets.tracks", key, "njets"]
+    assert source.cxx_type("njets") == "ROOT::RNTupleCardinality<std::uint32_t>"
+    assert source.ntuple_spec("njets") == np.dtype("uint32")
     assert source.cxx_type(key) == "std::vector<std::vector<float>>"
-    assert source.size_columns() == ["R_rdf_sizeof_" + path for path in source.names()]
+    assert source.size_columns() == ["R_rdf_sizeof_" + p for p in ("jets", "jets.tracks", key)]
     assert source.read("R_rdf_sizeof_jets", 0, 2).tolist() == [0, 2]
     assert source.cxx_type("R_rdf_sizeof_jets") == "std::uint64_t"
     assert source.ntuple_spec("R_rdf_sizeof_jets") == np.dtype("uint64")

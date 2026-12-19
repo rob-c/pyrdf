@@ -302,10 +302,7 @@ class Table(Source):
     def cxx_type(self, name: str) -> str | None:
         if isinstance(self.table, RNTuple):
             try:
-                kind = column(self.table, name).cxx_type
-                if kind.startswith("ROOT::RNTupleCardinality<"):
-                    return kind.partition("<")[2][:-1]
-                return kind
+                return column(self.table, name).cxx_type
             except KeyError:
                 return None
         objects = self.objects(name)
