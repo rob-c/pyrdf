@@ -9,6 +9,7 @@ fetched first, as ROOT's raw-file layer fetches one.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -76,3 +77,39 @@ class Columns(Source):
 
     def describe(self) -> str:
         return self.label
+
+
+class Cached(Columns):
+    """Book the parent loop once, retaining the column objects and the requested labels.
+
+    The source count belongs to the same loop as the column reads. It also gives
+    the right number of rows for an empty selection of columns.
+    """
+
+    def __init__(self, labels: list[str], data: Any, count: Any,
+                 type_of: Callable[[str], str]) -> None:
+        super().__init__({}, {}, "a cache of columns in memory", "LazyDS")
+        self._labels = dict.fromkeys(labels)
+        self._data = data
+        self._count = count
+        self._type_of = type_of
+
+    def __len__(self) -> int:
+        return int(self._count.GetValue())
+
+    def names(self) -> list[str]:
+        return list(self._labels)
+
+    def read(self, name: str, start: int, stop: int) -> Any:
+        # np.asarray would expand iterable objects and lose variable-length rows.
+        values = self._data.GetValue()[name]
+        if isinstance(values, tuple):
+            return tuple(part[start:stop] for part in values)
+        return values[start:stop]
+
+    def cxx_type(self, name: str) -> str | None:
+        if name not in self._labels:
+            return None
+        if name not in self.types:
+            self.types[name] = self._type_of(name)
+        return self.types[name]

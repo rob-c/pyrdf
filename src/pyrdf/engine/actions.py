@@ -723,6 +723,12 @@ class AsNumpy(Action):
 
     kind = "AsNumpy"
 
+    def __init__(self, node: Selector, inputs: Sequence[Definition],
+                 names: Sequence[str] | None = None) -> None:
+        super().__init__(node, inputs)
+        # Aliases can refer to the same definition while having different output names.
+        self.names = [each.name for each in inputs] if names is None else list(names)
+
     def partial(self, batch: Batch) -> Any:
         return self.columns(batch)
 
@@ -731,7 +737,7 @@ class AsNumpy(Action):
 
     def finish(self, acc: Any, flow: dict[int, tuple[int, int]]) -> Any:
         return {
-            each.name: joined([part[at] for part in acc]) for at, each in enumerate(self.inputs)
+            name: joined([part[at] for part in acc]) for at, name in enumerate(self.names)
         }
 
 

@@ -31,3 +31,9 @@ Read a record as a whole or select nested members by their dotted paths.
 For example, `frame.Sum("track.momentum.pt")` reads the transverse momentum
 column directly. Fields inside variable-length collections keep their own
 entry numbering and remain part of the collection.
+
+`Cache(columns)` books a read on the original graph. The first event loop
+materialises the selected rows, including aliases and variable-length
+collections. Later actions on the cache reuse those rows. An alias of
+`rdfentry_` keeps the original entry numbers, while `rdfentry_` on the cache
+counts the selected rows from zero.

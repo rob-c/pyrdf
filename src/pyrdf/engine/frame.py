@@ -614,8 +614,9 @@ class RDataFrame:
         defaults = self._graph.defaults
         return defaults[: len(names)] if len(defaults) >= len(names) else names
 
-    def _check_new(self, name: str, what: str) -> None:
-        if not isinstance(name, str) or not IDENTIFIER.fullmatch(name) or name in CPP_KEYWORDS:
+    def _check_new(self, name: str, what: str, *, callable_only: bool = False) -> None:
+        reserved = not callable_only and isinstance(name, str) and name in CPP_KEYWORDS
+        if not isinstance(name, str) or not IDENTIFIER.fullmatch(name) or reserved:
             raise ValueError(f"{what} makes a column called {name!r}, which is not a C++ name")
         if name in SPECIAL or name.startswith("rdf"):
             raise ValueError(f"{what} cannot make {name!r}: names beginning rdf are ROOT's own")
@@ -641,7 +642,8 @@ class RDataFrame:
         not given, and gives back one value per entry of the batch: an
         array, a ``Jagged`` of a collection per entry, or a list.
         """
-        self._check_new(name, "Define")
+        # A compiled callable accepts a column label without parsing it as C++ source.
+        self._check_new(name, "Define", callable_only=getattr(expression, "_rdf_compiled", False))
         return self._defining(name, expression, columns, "Define")
 
     def DefineSlot(
@@ -1185,6 +1187,8 @@ class RDataFrame:
             chosen = [name for name in order if matches(name)]
         else:
             chosen = list(columns)
+        if what == "Snapshot" and (columns is None or isinstance(columns, str)):
+            chosen = [n for n in chosen if not (n.startswith(("rdf", "tdf")) and n.endswith("_"))]
         left_out = set(_as_names(exclude or []))
         return [name for name in chosen if name not in left_out]
 
@@ -1206,19 +1210,18 @@ class RDataFrame:
         """
         names = self._names(columns, exclude, "AsNumpy")
         inputs = self._columns_of(names, "AsNumpy")
-        return self._book(actions.AsNumpy(self._node, inputs))
+        return self._book(actions.AsNumpy(self._node, inputs, names))
 
     def Cache(
         self, columns: Sequence[str] | str | None = None, exclude: Sequence[str] | None = None
     ) -> RDataFrame:
         """``Cache``: the columns - every one, or those named - of the entries that pass, read
-        now and held in memory, a new frame over them, each column the type it was."""
-        from .tabular import Columns
+        once when the cache is first used, keeping aliases and collection boundaries."""
+        from .tabular import Cached
 
         names = self._names(columns, exclude, "Cache")
-        found = self.AsNumpy(names).GetValue()
-        types = {name: self.GetColumnType(name) for name in names}
-        made = RDataFrame(Columns(found, types, "a cache of columns in memory", "LazyDS"))
+        source = Cached(names, self.AsNumpy(names), self.Count(), self.GetColumnType)
+        made = RDataFrame(source)
         made._graph.whole = False
         return made
 
