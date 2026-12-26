@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyrdf"
-version = "2.9.9"
+version = "2.9.10"
 description = "A standalone lazy columnar data frame over NumPy, pandas and RNTuple"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,10 +21,10 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=1.22",
-    "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.6.3",
+    "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.6.4",
     "pyhist @ git+https://github.com/rob-c/pyhist@v2.2.1",
     "pyfit @ git+https://github.com/rob-c/pyfit@v1.2.4",
-    "pycanvas @ git+https://github.com/rob-c/pycanvas@v1.4.7",
+    "pycanvas @ git+https://github.com/rob-c/pycanvas@v1.4.8",
 ]
 
 [project.optional-dependencies]
