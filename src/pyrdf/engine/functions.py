@@ -207,13 +207,13 @@ def _combinations(first: Value, second: Value) -> Value:
 
 def _delta_phi(first: Value, second: Value, c: Value | None = None) -> Value:
     (a, b), offsets = align((first, second), "DeltaPhi")
-    turn = np.pi if c is None else np.asarray(c.data)
+    turn = None if c is None else np.asarray(c.data)
     return Value(kernels.delta_phi(a, b, turn), offsets)
 
 
 def _delta_r2(*args: Value) -> Value:
     (e1, e2, p1, p2), offsets = align(args[:4], "DeltaR2")
-    turn = kernels.delta_phi(p1, p2, np.pi if len(args) < 5 else np.asarray(args[4].data))
+    turn = kernels.delta_phi(p1, p2, None if len(args) < 5 else np.asarray(args[4].data))
     return Value((e1 - e2) * (e1 - e2) + turn * turn, offsets)
 
 

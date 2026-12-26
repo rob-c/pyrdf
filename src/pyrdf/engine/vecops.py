@@ -350,20 +350,24 @@ def Combinations(first: Given, second: Given) -> tuple[Jagged, ...]:
     return tuple(Jagged(pick, out) for pick in picks)
 
 
-def DeltaPhi(first: Given, second: Given, c: float = np.pi) -> Given:
+def DeltaPhi(first: Given, second: Given, c: float | None = None) -> Given:
     """``DeltaPhi``: ``second - first``, folded into ``[-c, c]``, element by element."""
     (a, b), offsets = _aligned((first, second), "DeltaPhi")
     return _wrapped(kernels.delta_phi(a, b, c), offsets)
 
 
-def DeltaR2(eta1: Given, eta2: Given, phi1: Given, phi2: Given, c: float = np.pi) -> Given:
+def DeltaR2(
+    eta1: Given, eta2: Given, phi1: Given, phi2: Given, c: float | None = None
+) -> Given:
     """``DeltaR2``: ``(eta1 - eta2)**2 + DeltaPhi(phi1, phi2)**2``, element by element."""
     (e1, e2, p1, p2), offsets = _aligned((eta1, eta2, phi1, phi2), "DeltaR2")
     turn = kernels.delta_phi(p1, p2, c)
     return _wrapped((e1 - e2) * (e1 - e2) + turn * turn, offsets)
 
 
-def DeltaR(eta1: Given, eta2: Given, phi1: Given, phi2: Given, c: float = np.pi) -> Given:
+def DeltaR(
+    eta1: Given, eta2: Given, phi1: Given, phi2: Given, c: float | None = None
+) -> Given:
     """``DeltaR``: the square root of :func:`DeltaR2`."""
     squared = DeltaR2(eta1, eta2, phi1, phi2, c)
     if isinstance(squared, Jagged):

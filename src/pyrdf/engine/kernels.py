@@ -289,12 +289,27 @@ def cartesian(first: Array, second: Array) -> tuple[list[Array], Array]:
     return [local // np.maximum(width, 1), local % np.maximum(width, 1)], out
 
 
-def delta_phi(first: Array, second: Array, c: Any = np.pi) -> Array:
-    """``DeltaPhi(a, b)``: ``b - a`` folded into ``[-c, c]``, as ``ROOT::VecOps`` folds it."""
-    kind = np.result_type(first, second)
-    turn = np.fmod(np.asarray(second, np.float64) - np.asarray(first, np.float64), 2.0 * c)
-    turn = np.where(turn < -c, turn + 2.0 * c, np.where(turn > c, turn - 2.0 * c, turn))
-    return turn.astype(kind if kind.kind == "f" else np.float64)
+def delta_phi(first: Array, second: Array, c: Any = None) -> Array:
+    """``DeltaPhi(a, b)``: ``b - a`` folded into ``[-c, c]``, as ``ROOT::VecOps`` folds it.
+
+    The default turn is the arguments' common type, so two floats fold against a float
+    pi and give exactly -1 at the boundary; an explicit turn is the type C++ deduces
+    for ``Common_t`` from that argument, and the subtraction happens in the arguments'
+    own common type before being promoted for the fold as C++ promotes it.
+    """
+    arguments = np.result_type(first, second)
+    if arguments.kind != "f":
+        arguments = np.dtype(np.float64)
+    kind = arguments if c is None else np.result_type(c)
+    if kind.kind != "f":
+        kind = np.dtype(np.float64)
+    turn_value = np.asarray(np.pi if c is None else c, dtype=kind)
+    diff = np.asarray(second, arguments) - np.asarray(first, arguments)
+    wider = turn_value.astype(np.float64)
+    folded = 2.0 * wider
+    turn = np.fmod(diff.astype(np.float64), folded)
+    turn = np.where(turn < -wider, turn + folded, np.where(turn > wider, turn - folded, turn))
+    return turn.astype(kind, copy=False)
 
 
 def _momentum(pt: Array, eta: Array, phi: Array, mass: Array) -> tuple[Array, ...]:

@@ -10,7 +10,7 @@ import pytest
 from pyrootfile.jagged import Jagged
 
 from pyrdf import engine
-from pyrdf.engine import RDataFrame
+from pyrdf.engine import RDataFrame, kernels
 from pyrdf.engine.graph import ByEntry
 from pyrdf.engine.loop import column_of
 
@@ -147,3 +147,13 @@ def test_strings_are_reduced_an_entry_at_a_time(given) -> None:
                                  ["rdfentry_"])  # fmt: skip
     assert frame.Reduce(min, "word", "z").GetValue() == "fig"
     assert frame.Reduce(lambda a, b: a + b[0], ["word"], "").GetValue() == "pfp"
+
+
+def test_a_delta_phi_fold_takes_its_turn_from_the_arguments_common_type() -> None:
+    turn = np.float32(math.pi)
+    boundary = np.float32(np.float32(2.0 * turn) - np.float32(1.0))
+    assert kernels.delta_phi(np.float32(0.0), boundary) == np.float32(-1.0)
+    assert kernels.delta_phi(np.float32(0.0), boundary).dtype == np.dtype("float32")
+    degrees = np.float32(180.0)
+    boundary = np.float32(np.float32(2.0 * degrees) - np.float32(1.0))
+    assert kernels.delta_phi(np.float32(0.0), boundary, degrees) == np.float32(-1.0)
